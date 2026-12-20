@@ -45,6 +45,7 @@ pnpm-debug.log*
 # === Frontend cache / local files ===
 *.local
 *.lock
+!backend/uv.lock
 *.log
 
 # === Uploaded user data (CRITICAL: Do not commit user files) ===
