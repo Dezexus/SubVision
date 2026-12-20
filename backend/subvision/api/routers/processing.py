@@ -110,17 +110,17 @@ async def stop_process(req: StopRequest, request: Request, background_tasks: Bac
 
 @router.post("/import_srt")
 async def import_srt(file: UploadFile = File(...)):
-    """Import subtitles from file."""
+    """Import subtitles from file; `skipped_lines` are the lines of cues that could not be read."""
     try:
         content = await file.read()
         content_str = content.decode("utf-8")
-        subtitles = parse_srt(content_str)
-        return subtitles
+        subtitles, skipped = parse_srt(content_str)
+        return {"subtitles": subtitles, "skipped_lines": skipped}
     except UnicodeDecodeError:
         try:
             content_str = content.decode("cp1252")
-            subtitles = parse_srt(content_str)
-            return subtitles
+            subtitles, skipped = parse_srt(content_str)
+            return {"subtitles": subtitles, "skipped_lines": skipped}
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid file encoding")
     except Exception as e:

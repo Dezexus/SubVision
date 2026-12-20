@@ -194,6 +194,8 @@ export const en = {
     noSubtitlesExport: 'No subtitles to export',
     importSuccess: 'Imported {{count}} subtitles',
     importFailed: 'Import failed',
+    importEmpty: 'No subtitles found in the file',
+    importSkipped: 'Cues that could not be read: {{count}}. File lines: {{lines}}',
     serverOffline: 'Server is offline. Please start the backend.',
     uploadFailed: 'Failed to process video.',
     ocrStartFailed: 'Failed to start OCR',

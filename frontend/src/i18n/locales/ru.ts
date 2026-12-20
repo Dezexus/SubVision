@@ -196,6 +196,8 @@ export const ru: TranslationDict = {
     noSubtitlesExport: 'Нет субтитров для экспорта',
     importSuccess: 'Импортировано субтитров: {{count}}',
     importFailed: 'Ошибка импорта',
+    importEmpty: 'В файле не найдено субтитров',
+    importSkipped: 'Не удалось прочитать реплик: {{count}}. Строки файла: {{lines}}',
     serverOffline: 'Сервер недоступен. Запустите backend.',
     uploadFailed: 'Не удалось обработать видео.',
     ocrStartFailed: 'Не удалось запустить OCR',
