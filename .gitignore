@@ -95,3 +95,6 @@ temp/
 *.sqlite
 *.sqlite3
 .docker-config/
+
+# Videos opened from the local folder
+media/

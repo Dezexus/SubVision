@@ -37,3 +37,5 @@ backend/.pytest_cache
 .vscode
 .DS_Store
 Thumbs.db
+
+media

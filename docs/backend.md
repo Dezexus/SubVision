@@ -9,7 +9,7 @@
 | GPU | NVIDIA с compute capability **7.5+** (RTX 2060 и новее) |
 | VRAM | **6 GB** |
 | RAM | **16 GB** |
-| CPU | 6 ядер (сборка OpenCV использует `-j2`, чтобы не ронять Docker Desktop) |
+| CPU | 6 ядер |
 | Driver | NVIDIA **≥ 550** + [Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) |
 | Disk | ~15 GB под Docker-образы и модели Paddle |
 
@@ -21,11 +21,10 @@
 PADDLE_GPU_MEMORY_FRACTION=0.35
 SHM_SIZE=2gb
 MAX_UPLOAD_SIZE=4294967296
-CUDA_ARCH_BIN=7.5
 ```
 
 - Лимит загрузки видео: **4 GB** (nginx + backend синхронизированы)
-- Первая сборка worker: **45–90 мин** (OpenCV CUDA); повторные сборки быстрее за счёт BuildKit cache
+- При сборке ничего не компилируется: время первой сборки worker — это загрузка Paddle и библиотек CUDA (несколько ГБ)
 - При нехватке RAM: уменьшите длину обрабатываемого видео или освободите другие приложения
 
 ## Архитектура
@@ -33,7 +32,7 @@ CUDA_ARCH_BIN=7.5
 ```
 nginx:7860 → api (FastAPI) → Valkey/Redis
                 ↓ enqueue
-             worker (ARQ + PaddleOCR + OpenCV CUDA)
+             worker (ARQ + PaddleOCR + NVENC)
                 ↓
            uploads/ (shared volume)
 ```
@@ -51,28 +50,27 @@ docker compose up --build
 
 ```bash
 cd backend
-python -m venv venv
-pip install -r requirements.txt -r requirements-dev.txt
-uvicorn subvision.main:app --reload --port 8000
+uv sync                 # создаёт .venv по uv.lock
+uv run uvicorn subvision.main:app --reload --port 8000
 
 # отдельный терминал — worker (нужен GPU-стек)
-pip install -r requirements-worker.txt
-arq subvision.worker.WorkerSettings
+uv sync --extra worker
+uv run arq subvision.worker.WorkerSettings
 ```
 
 ### Тесты
 
 ```bash
 cd backend
-pytest -v
+uv run pytest -v
 ```
 
 ### Линтинг
 
 ```bash
 cd backend
-ruff check subvision tests
-ruff format subvision tests
+uv run ruff check subvision tests
+uv run ruff format subvision tests
 ```
 
 ## Конфигурация
@@ -84,11 +82,21 @@ ruff format subvision tests
 | `MAX_UPLOAD_SIZE` | 4 GB | Лимит размера файла |
 | `PADDLE_GPU_MEMORY_FRACTION` | `0.35` | Доля VRAM для Paddle |
 | `SHM_SIZE` | `2gb` | Shared memory worker-контейнера |
-| `CUDA_ARCH_BIN` | `7.5` | Архитектура GPU при сборке OpenCV |
+| `MEDIA_DIR` | `./media` | Папка с видео на ПК. Файлы из неё открываются без загрузки через браузер; папка подключается только для чтения |
+| `BIND_ADDRESS` | `127.0.0.1` | Адрес интерфейса. `0.0.0.0` открывает его всей сети **без пароля** |
+| `FILE_RETENTION_DAYS` | `7` | Через сколько дней без использования удаляются исходники и готовые видео; `0` — никогда |
+
+## Результат рендера
+
+- Все звуковые дорожки копируются без пережатия. Если контейнер их не поддерживает, они переводятся в AAC 256k.
+- У видео с переменной частотой кадров сохраняется время каждого кадра.
+- Из `.webm` получается `.mkv`: H.264 в WebM запрещён.
+- Исходники глубже 8 бит (в том числе HDR) рендерятся в HEVC 10 бит. Вне зоны субтитров кадр попадает в кодировщик без изменений. Цветовые теги и метаданные HDR10 сохраняются, HDR10+ и Dolby Vision — нет.
+- Из `.avi` глубже 8 бит получается `.mkv`: AVI не поддерживает HEVC.
 
 ## Зависимости
 
-- **API**: FastAPI, PyAV, OpenCV headless (CPU), ONNX Runtime CPU
-- **Worker**: PaddlePaddle GPU 3.3 (cu126), PaddleOCR 3.7 (PP-OCRv6; для ru/korean — PP-OCRv5), OpenCV CUDA (сборка), ONNX Runtime GPU
+- **API**: FastAPI, PyAV, OpenCV (CPU)
+- **Worker**: PaddlePaddle GPU 3.3 (cu129), PaddleOCR (PP-OCRv6; для ru/korean — PP-OCRv5)
 
-Версии закреплены в `requirements.txt` / `requirements-worker.txt`. Исходники для пересборки — `requirements.in`.
+Зависимости описаны в `pyproject.toml`, точные версии — в `uv.lock`. Обновить их: `uv lock --upgrade`. Первый запуск `uv lock` скачивает колесо Paddle (2,2 ГБ), чтобы записать его контрольную сумму.
