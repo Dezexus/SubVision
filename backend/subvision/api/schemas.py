@@ -1,6 +1,6 @@
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
-from subvision.domain.models import BlurSettings
+from subvision.domain.models import BlurSettings, LibraryFile
 
 
 class VideoMetadata(BaseModel):
@@ -12,8 +12,18 @@ class VideoMetadata(BaseModel):
     fps: float
     duration: float
     display_aspect_ratio: float = 1.0
-    # Above 8, a render loses precision: the output is always 8-bit.
+    # Above 8, a render is written as 10-bit HEVC instead of H.264.
     bit_depth: int = 8
+
+
+class LibraryListing(BaseModel):
+    # False when no library folder is configured.
+    available: bool
+    files: List[LibraryFile]
+
+
+class LibraryOpenRequest(BaseModel):
+    path: str
 
 
 class PreviewConfig(BaseModel):
@@ -33,7 +43,6 @@ class ProcessConfig(BaseModel):
     step: Optional[int] = None
     min_conf: Optional[float] = None
     conf_threshold: Optional[float] = None
-    denoise_strength: Optional[float] = None
     smart_skip: Optional[bool] = None
     motion_mse_thresh: Optional[float] = None
     gap_tolerance: Optional[int] = None

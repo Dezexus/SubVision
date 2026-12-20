@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     cache_dir: str = "uploads"
     redis_url: str = "redis://redis:6379/0"
     log_level: str = "INFO"
+    # Read-only folder with the user's videos, opened without a browser upload. Missing: feature off.
+    library_dir: str = "library"
 
     upload_chunk_size: int = DEFAULT_CHUNK_SIZE
     max_upload_size: int = MAX_UPLOAD_SIZE

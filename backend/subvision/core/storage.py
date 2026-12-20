@@ -99,6 +99,28 @@ class StorageManager:
             logger.error("Failed to copy %s into storage key %s: %s", src, key, e)
             return False
 
+    async def import_file(self, src: str, key: str) -> bool:
+        """Copy an outside file into storage. It appears under ``key`` only when complete."""
+        temp_path = self._inside(self.temp_dir, key)
+        final_path = self._inside(self.upload_dir, key)
+
+        def _import() -> None:
+            try:
+                # copyfile, not copy2: the original's old mtime would count as expired.
+                shutil.copyfile(src, temp_path)
+                os.replace(temp_path, final_path)
+            except BaseException:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+                raise
+
+        try:
+            await asyncio.to_thread(_import)
+            return True
+        except OSError as e:
+            logger.error("Failed to import %s: %s", src, e)
+            return False
+
     async def delete_file(self, filename: str) -> bool:
         """Delete file from storage."""
         file_path = self._inside(self.upload_dir, filename)

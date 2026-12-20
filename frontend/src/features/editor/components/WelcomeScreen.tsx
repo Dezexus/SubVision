@@ -3,6 +3,8 @@ import { Upload, AlertCircle, Loader2, Video, FileText, Wand2, X } from 'lucide-
 import { cn } from '../../../shared/lib';
 import { UploadCancelledError, useUploadVideo } from '../mutations/useUploadVideo';
 import { formatExtensions, useVideoExtensions } from '../queries/useAllowedExtensionsQuery';
+import { LibraryPicker } from './LibraryPicker';
+import type { LibraryFile } from '../../../types';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { useTranslation } from '../../../i18n';
 
@@ -16,7 +18,7 @@ export const WelcomeScreen = () => {
   const acceptString = `video/*,${exts.join(',')}`;
   const displayExts = formatExtensions(exts);
 
-  const handleFile = async (file: File) => {
+  const handleFile = async (file: File | LibraryFile) => {
     setErrorMsg(null);
     try {
       await execute(file);
@@ -139,6 +141,8 @@ export const WelcomeScreen = () => {
             </div>
           </label>
         </div>
+
+        <LibraryPicker disabled={isLoading} onPick={(file) => void handleFile(file)} />
 
         <div style={{ animationDelay: '100ms' }} className="animate-rise-in flex flex-wrap justify-center gap-3 mt-8">
           {[

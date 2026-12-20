@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { api } from '../../../shared/api';
 import type { VideoMetadata } from '../../../types';
+import { useVideoStore } from '../../../store/videoStore';
+import { closeFrameDecoder, decodeFrame } from '../lib/frameDecoder';
 import { useUIStore } from '../../../store/uiStore';
 import { translate } from '../../../i18n';
 
@@ -11,7 +13,14 @@ const frameCache = new Map<string, string>();
 export const clearFrameCache = () => {
   frameCache.forEach(url => URL.revokeObjectURL(url));
   frameCache.clear();
+  closeFrameDecoder();
 };
+
+/** Decode in the browser, or ask the server when this browser cannot. */
+async function loadFrame(metadata: VideoMetadata, frameIndex: number, signal: AbortSignal): Promise<string> {
+  const blob = await decodeFrame(metadata, useVideoStore.getState().file, frameIndex, signal);
+  return blob ? URL.createObjectURL(blob) : api.getFrameBlob(metadata.filename, frameIndex, signal);
+}
 
 export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex: number) => {
   const [imgSrc, setImgSrc] = useState<string | null>(null);
@@ -70,7 +79,7 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
       setIsLoading(true);
 
       try {
-        const url = await api.getFrameBlob(metadata.filename, currentFrameIndex, abortController.signal);
+        const url = await loadFrame(metadata, currentFrameIndex, abortController.signal);
         if (isActive && url) {
           if (frameCache.size >= MAX_FRAME_CACHE) {
             const firstKey = frameCache.keys().next().value;
@@ -88,7 +97,7 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
         }
       } catch (err: unknown) {
         if (!isActive) return;
-        if (axios.isCancel(err)) return;
+        if (abortController.signal.aborted || axios.isCancel(err)) return;
 
         const typedErr = err as { response?: { status?: number; data?: { detail?: string } }; message?: string };
         if (typedErr.response && typedErr.response.status === 404) {

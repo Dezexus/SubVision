@@ -357,7 +357,7 @@ export const BlurControlPanel = () => {
           </div>
           <p className="text-[11px] text-txt-subtle leading-snug mt-2">{t('blur.qualityHint')}</p>
           {(metadata?.bit_depth ?? 8) > 8 && (
-            <p className="text-[11px] text-amber-500 leading-snug mt-2">{t('blur.bitDepthWarning', { bits: metadata?.bit_depth ?? 10 })}</p>
+            <p className="text-[11px] text-txt-subtle leading-snug mt-2">{t('blur.bitDepthNote', { bits: metadata?.bit_depth ?? 10 })}</p>
           )}
         </div>
       </div>
