@@ -14,7 +14,10 @@ logger = logging.getLogger(__name__)
 _NVENC_OPTIONS = {"preset": "p6", "tune": "hq"}
 _X264_OPTIONS = {"preset": "veryfast"}
 # Constant quality per level: lower is better and larger.
-_NVENC_CQ = {"normal": "23", "high": "19", "max": "16"}
+# NVENC quietly caps the bitrate unless told otherwise, which made levels above
+# normal look almost the same, so they lift the cap.
+_NVENC_UNCAPPED = {"b": "0", "maxrate": "100M", "bufsize": "200M"}
+_NVENC_QUALITY = {"normal": {"cq": "23"}, "high": {"cq": "19", **_NVENC_UNCAPPED}, "max": {"cq": "16", **_NVENC_UNCAPPED}}
 _X264_CRF = {"normal": "21", "high": "18", "max": "15"}
 
 # Fine enough to keep the timestamps of any source container.
@@ -110,7 +113,7 @@ class AsyncVideoWriter:
             self.stream.height = size[1]
             self.stream.pix_fmt = "yuv420p"
             if selected_encoder == "h264_nvenc":
-                self.stream.options = {**_NVENC_OPTIONS, "cq": _NVENC_CQ[quality]}
+                self.stream.options = {**_NVENC_OPTIONS, **_NVENC_QUALITY[quality]}
             else:
                 self.stream.options = {**_X264_OPTIONS, "crf": _X264_CRF[quality]}
             if variable_rate:
@@ -137,8 +140,8 @@ class AsyncVideoWriter:
             cmd.extend(["-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}"])
             cmd.extend(["-r", f"{fps.numerator}/{fps.denominator}", "-i", "pipe:0"])
         cmd.extend(["-c:v", encoder, "-pix_fmt", "yuv420p"])
-        for key, value in {**_NVENC_OPTIONS, "cq": _NVENC_CQ[quality]}.items():
-            cmd.extend([f"-{key}", value])
+        for key, value in {**_NVENC_OPTIONS, **_NVENC_QUALITY[quality]}.items():
+            cmd.extend([f"-{key}:v", value])
         cmd.append(self.path)
         # stderr goes to a file so a chatty ffmpeg can never block on a full pipe.
         self._stderr = tempfile.TemporaryFile()
