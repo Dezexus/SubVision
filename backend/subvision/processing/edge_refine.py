@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from subvision.processing.ocr_engine import PaddleWrapper
+from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper
 from subvision.processing.text_utils import is_similar, normalize_text
 from subvision.processing.video_reader import VideoProvider
 
@@ -182,6 +182,15 @@ def refine_subtitle_boundaries(
             else:
                 to_read.setdefault(frame_idx, []).append(track)
 
+    batch: list[tuple[int, int, Any]] = []
+
+    def read_batch() -> None:
+        results = ocr_engine.predict_batch([image for _, _, image in batch])
+        for (frame_idx, track, _), raw in zip(batch, results, strict=True):
+            text, _conf = PaddleWrapper.parse_results(raw, min_conf)
+            note_text(frame_idx, track, text)
+        batch.clear()
+
     reporter_log_every = max(1, len(to_read) // 10)
     scanned = 0
 
@@ -199,19 +208,21 @@ def refine_subtitle_boundaries(
                     continue
 
                 for track in to_read[frame_idx]:
-                    text = ""
                     pipeline = pipelines[track] if track < len(pipelines) else pipelines[0]
                     roi = pipeline.crop_roi(frame)
-                    if roi is not None:
-                        final_img = pipeline.apply_filters_to_roi(roi)
-                        if final_img is not None:
-                            raw = ocr_engine.predict_batch([final_img])
-                            text, _conf = PaddleWrapper.parse_results(raw[0], min_conf)
-                    note_text(frame_idx, track, text)
+                    if roi is None:
+                        note_text(frame_idx, track, "")
+                    else:
+                        # A copy: the crop would keep its whole frame in memory.
+                        batch.append((frame_idx, track, roi.copy()))
+                if len(batch) >= OCR_BATCH:
+                    read_batch()
 
                 scanned += 1
                 if on_progress and scanned % reporter_log_every == 0:
                     on_progress(scanned, len(to_read))
+            if batch:
+                read_batch()
         finally:
             video.release()
 

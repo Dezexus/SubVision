@@ -7,7 +7,6 @@ import numpy as np
 from typing import Iterator, Optional, Tuple, Dict, Any, NamedTuple
 
 from subvision.core.timeline import get_timeline
-from subvision.core.filters import denoise_frame
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +114,7 @@ def iter_frames(video_path: str, step: int = 1, fps: float = 25.0) -> Iterator[T
     """Yield video frames sequentially using PyAV."""
     with av.open(video_path) as container:
         stream = container.streams.video[0]
-        stream.thread_type = "AUTO"
+        stream.codec_context.thread_type = "AUTO"
         frame_idx = 0
         for frame in container.decode(stream):
             if frame_idx % step == 0:
@@ -150,7 +149,7 @@ def get_frame_image(video_path: str, frame_index: int) -> np.ndarray | None:
 
 
 def generate_video_preview(video_path: str, frame_index: int, roi_override: list[int] | None) -> np.ndarray | None:
-    """Generate a processed preview image applying ROI and filters."""
+    """The region of a frame as OCR gets it."""
     if not video_path:
         return None
     dar = get_video_dar(video_path)
@@ -176,7 +175,4 @@ def generate_video_preview(video_path: str, frame_index: int, roi_override: list
             frame_roi = frame_bgr
     else:
         frame_roi = frame_bgr
-    if frame_roi.size == 0:
-        return None
-
-    return denoise_frame(frame_roi, strength=3.0)
+    return frame_roi if frame_roi.size else None

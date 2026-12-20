@@ -188,7 +188,7 @@ def test_smart_skip_reuses_result_without_ocr(monkeypatch):
 
     result = run_ocr_pipeline(
         "unused.mp4",
-        {"preset": "⚖️ Balance", "smart_skip": True, "denoise_strength": 0, "step": 1},
+        {"preset": "⚖️ Balance", "smart_skip": True, "step": 1},
         Reporter(),
         Cancellation(),
     )
@@ -240,7 +240,7 @@ def test_failed_inference_is_not_repeated_by_smart_skip(monkeypatch):
 
     items = run_ocr_pipeline(
         "unused.mp4",
-        {"preset": "⚖️ Balance", "smart_skip": True, "denoise_strength": 0, "step": 1},
+        {"preset": "⚖️ Balance", "smart_skip": True, "step": 1},
         Quiet(),
         Cancellation(),
     )

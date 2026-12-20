@@ -15,7 +15,7 @@ from subvision.rendering.pipeline import render_blur_pipeline
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
 # 60 fps for 2 s, 10 fps for 2 s, 30 fps for 2 s.
-VFR = ["-vf", "select='lt(t,2)+gte(t,2)*lt(t,4)*not(mod(n,6))+gte(t,4)*not(mod(n,2))'", "-vsync", "vfr"]
+VFR = ["-vf", "select='lt(t,2)+gte(t,2)*lt(t,4)*not(mod(n,6))+gte(t,4)*not(mod(n,2))'", "-fps_mode", "vfr"]
 
 
 def _make(path, *extra, rate=60, inputs=(), codec=("-c:v", "libx264", "-preset", "ultrafast")):
@@ -164,3 +164,34 @@ def test_bit_depth_is_reported(tmp_path):
     assert get_video_metadata(_make(tmp_path / "8.mp4"))["bit_depth"] == 8
     ten = _make(tmp_path / "10.mkv", "-pix_fmt", "yuv420p10le", codec=("-c:v", "ffv1"))
     assert get_video_metadata(ten)["bit_depth"] == 10
+
+
+def test_map_ordered_keeps_order_limits_reads_and_raises():
+    import threading
+    import time
+
+    from subvision.core.parallel import map_ordered
+
+    read = []
+
+    def source():
+        for i in range(50):
+            read.append(i)
+            yield i
+
+    def slow(i):
+        time.sleep(0.002 * (i % 3))
+        return i, threading.get_ident()
+
+    results = map_ordered(slow, source(), 4)
+    assert next(results)[0] == 0 and len(read) <= 6
+    rest = list(results)
+    assert [i for i, _ in rest] == list(range(1, 50)) and len({t for _, t in rest}) > 1
+
+    def broken(i):
+        if i == 5:
+            raise ValueError("boom")
+        return i
+
+    with pytest.raises(ValueError, match="boom"):
+        list(map_ordered(broken, range(20), 4))

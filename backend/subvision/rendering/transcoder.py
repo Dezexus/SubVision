@@ -63,6 +63,7 @@ class FFmpegTranscoder:
         dar: Optional[float] = None,
         video_offset: float = 0.0,
         cancel: Optional[CancellationToken] = None,
+        hevc: bool = False,
     ) -> str:
         """Mux the rendered video with every audio track, the metadata and the chapters of the original.
 
@@ -79,6 +80,9 @@ class FFmpegTranscoder:
             cmd.extend(["-i", temp_video, "-i", original_video])
             cmd.extend(["-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"])
             cmd.extend(["-c:v", "copy", *audio_codec])
+            if hevc and output_path.lower().endswith((".mp4", ".mov")):
+                # Apple players do not open HEVC under ffmpeg's default hev1 tag.
+                cmd.extend(["-tag:v", "hvc1"])
             if dar is not None:
                 cmd.extend(["-aspect", f"{dar:.6f}"])
             return [*cmd, output_path]

@@ -86,7 +86,6 @@ def test_ocr_pipeline_writes_each_region_to_its_track(monkeypatch):
         {
             "preset": "⚖️ Balance",
             "smart_skip": False,
-            "denoise_strength": 0,
             "step": 1,
             # The third region is unset and must not OCR the whole frame.
             "rois": [[20, 80, 60, 15], [30, 5, 40, 15], [0, 0, 0, 0]],
@@ -97,8 +96,8 @@ def test_ocr_pipeline_writes_each_region_to_its_track(monkeypatch):
 
     assert {(it["text"], it["track"]) for it in items} == {("Bottom line", 0), ("Top sign", 1)}
     assert sorted(it["id"] for it in items) == list(range(1, len(items) + 1))
-    # Both regions of a frame go to the engine together.
-    assert set(engine.batch_sizes) == {2}
+    # Two set regions over ten frames, read once each and in batches.
+    assert sum(engine.batch_sizes) == 20 and len(engine.batch_sizes) < 10
     assert len({it["id"] for it in live}) == len(live)
 
 
@@ -183,10 +182,7 @@ def test_refinement_reuses_recognised_frames(monkeypatch):
             self.track = track
 
         def crop_roi(self, frame):
-            return (self.track, frame)
-
-        def apply_filters_to_roi(self, roi):
-            return roi
+            return np.array([self.track, frame])
 
     def text_at(track, frame):
         return words[track] if frame in shown[track] else ""

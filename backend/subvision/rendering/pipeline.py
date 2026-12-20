@@ -3,20 +3,27 @@ import logging
 import os
 import tempfile
 import time
-from typing import List
+from typing import List, Tuple
+
+import numpy as np
 
 from subvision.rendering.interfaces import Reporter, Storage, CancellationToken
 from subvision.core.export_names import export_stem, export_with_suffix
 from subvision.rendering.models import RenderTaskConfig
+from subvision.rendering.deep_color import DeepFrame, apply_effect, iter_deep_frames, read_color_info
 from subvision.rendering.effects.interface import Effect
 from subvision.rendering.video_writer import AsyncVideoWriter
 from subvision.rendering.transcoder import FFmpegTranscoder
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.gpu_utils import release_paddle_gpu_memory
+from subvision.core.parallel import map_ordered
 from subvision.core.timeline import Timeline, get_timeline
 from subvision.core.video_io import get_video_dar, get_video_metadata, iter_frames
 
 logger = logging.getLogger(__name__)
+
+# OpenCV releases the GIL, so threads are enough. The encoder needs some cores too.
+_EFFECT_WORKERS = max(1, min(8, (os.cpu_count() or 2) - 2))
 
 
 def _process_frames_sync(
@@ -28,20 +35,26 @@ def _process_frames_sync(
     timeline: Timeline,
     reporter: Reporter,
     cancellation: CancellationToken,
+    deep: bool = False,
 ) -> int:
     frame_idx = 0
     t0 = time.time()
     reporter.progress(0, total_frames, "...")
 
-    for f_idx, _, frame in iter_frames(
-        local_video_path,
-        fps=fps,
-    ):
+    def apply_effects(item: Tuple[int, np.ndarray | DeepFrame]) -> Tuple[int, np.ndarray | DeepFrame]:
+        f_idx, source = item
+
+        def run(image: np.ndarray) -> np.ndarray:
+            for effect in effects:
+                image = effect.apply(image, f_idx)
+            return image
+
+        return f_idx, apply_effect(source, run) if isinstance(source, DeepFrame) else run(source)
+
+    frames = iter_deep_frames(local_video_path) if deep else ((i, image) for i, _, image in iter_frames(local_video_path, fps=fps))
+    for f_idx, frame in map_ordered(apply_effects, frames, _EFFECT_WORKERS):
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("User cancelled during frame writing")
-
-        for effect in effects:
-            frame = effect.apply(frame, f_idx)
 
         writer.write(frame, timeline.frame_to_time(f_idx))
         frame_idx += 1
@@ -82,7 +95,6 @@ async def render_blur_pipeline(
         # WebM does not allow H.264, which the writer produces.
         ext = ".mkv"
     stem = export_stem(task_config.original_filename, safe_filename)
-    output_filename = export_with_suffix(stem, f"_blurred{ext}")
 
     overall_start = time.time()
 
@@ -90,8 +102,6 @@ async def render_blur_pipeline(
 
     with tempfile.TemporaryDirectory() as tmpdir:
         local_video_path = os.path.join(tmpdir, safe_filename)
-        temp_render_path = os.path.join(tmpdir, "temp_" + output_filename)
-        final_output_path = os.path.join(tmpdir, output_filename)
 
         reporter.log("Downloading video from storage...")
         dl_start = time.time()
@@ -113,6 +123,15 @@ async def render_blur_pipeline(
         fps = meta["fps"]
         total_frames = meta["total_frames"]
 
+        deep = meta["bit_depth"] > 8
+        if deep and ext.lower() == ".avi":
+            # AVI does not hold HEVC, the 10-bit output.
+            ext = ".mkv"
+        output_filename = export_with_suffix(stem, f"_blurred{ext}")
+        # MP4 always has decoding times, which adding HDR metadata needs; Matroska may not.
+        temp_render_path = os.path.join(tmpdir, "temp_render.mp4" if deep else "temp_" + output_filename)
+        final_output_path = os.path.join(tmpdir, output_filename)
+
         # One effect per track: each region has its own position, size and mode.
         track_effects = task_config.build_track_effects()
         effects: List[Effect] = [effect for effect, _ in track_effects]
@@ -133,6 +152,7 @@ async def render_blur_pipeline(
             task_config.blur_settings.encoder,
             quality=task_config.blur_settings.quality,
             variable_rate=timeline.is_vfr,
+            color=await asyncio.to_thread(read_color_info, local_video_path) if deep else None,
         )
 
         try:
@@ -146,6 +166,7 @@ async def render_blur_pipeline(
                 timeline,
                 reporter,
                 cancellation,
+                deep,
             )
         finally:
             await asyncio.to_thread(writer.close)
@@ -165,6 +186,7 @@ async def render_blur_pipeline(
             dar=dar,
             video_offset=timeline.start_offset,
             cancel=cancellation,
+            hevc=deep,
         )
 
         reporter.progress(done_total, done_total, "00:00")

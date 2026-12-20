@@ -1,6 +1,5 @@
 from typing import Any
 import numpy as np
-from subvision.core.filters import denoise_frame
 from subvision.core.motion import detect_change_absolute
 
 
@@ -48,11 +47,3 @@ class ImagePipeline:
 
         self.last_raw_roi = roi_crop.copy()
         return False
-
-    def apply_filters_to_roi(self, roi_crop: np.ndarray) -> np.ndarray | None:
-        """Apply denoise to an already cropped ROI."""
-        if roi_crop is None or roi_crop.size == 0:
-            return None
-
-        denoise_str = float(self.config.get("denoise_strength", 3))
-        return denoise_frame(roi_crop, strength=denoise_str)
