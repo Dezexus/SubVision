@@ -2,6 +2,12 @@ import axios from 'axios';
 import { API_URL } from './config';
 import type { ProcessConfig, RenderConfig, SubtitleItem, BlurSettings, Preset, Language, OcrSettings, SessionStatus } from '../../types';
 
+export interface SrtImport {
+  subtitles: SubtitleItem[];
+  /** Lines of the file where a cue could not be read. */
+  skipped_lines: number[];
+}
+
 export const processApi = {
   getPresets: async (): Promise<Preset[]> => {
     const response = await axios.get(`${API_URL}/process/presets`);
@@ -50,10 +56,10 @@ export const processApi = {
     await axios.post(`${API_URL}/process/stop`, { job_id: jobId });
   },
 
-  importSrt: async (file: File): Promise<SubtitleItem[]> => {
+  importSrt: async (file: File): Promise<SrtImport> => {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await axios.post<SubtitleItem[]>(`${API_URL}/process/import_srt`, formData, {
+    const response = await axios.post<SrtImport>(`${API_URL}/process/import_srt`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     return response.data;
