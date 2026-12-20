@@ -66,7 +66,7 @@ export const videoApi = {
       const end = Math.min(start + chunkSize, file.size);
       const chunk = file.slice(start, end);
 
-      await withRetry(() => {
+      await withRetry((): Promise<unknown> => {
         if (urls && urls.length > 0) {
           return axios.put(urls[i], chunk, {
             headers: { 'Content-Type': file.type || 'application/octet-stream' },

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 import redis.asyncio as aioredis
@@ -18,14 +19,31 @@ from subvision.api.routers import video, processing, session
 from subvision.api.schemas import WebSocketMessage
 from subvision.core.config import settings
 from subvision.core.logging_config import setup_logging
+from subvision.core.storage import storage_manager
+from subvision.core.utils import InvalidFilenameError
 
 setup_logging(settings.log_level)
 
 logger = logging.getLogger(__name__)
 
 
-async def cleanup_loop() -> None:
-    """Periodic background task to clean temporary files older than 24 hours."""
+async def remove_expired_files(redis_conn: aioredis.Redis) -> list[str]:
+    """Delete uploads and renders unused for FILE_RETENTION_DAYS, sparing files of queued or running jobs."""
+    if settings.file_retention_days <= 0:
+        return []
+    removed = []
+    for name in await asyncio.to_thread(storage_manager.list_expired, settings.file_retention_days * 86400):
+        if await redis_conn.exists(f"pending_jobs:{name}"):
+            continue
+        if await storage_manager.delete_file(name):
+            removed.append(name)
+    if removed:
+        logger.info("Retention removed %d file(s): %s", len(removed), ", ".join(removed))
+    return removed
+
+
+async def cleanup_loop(redis_conn: aioredis.Redis) -> None:
+    """Hourly cleanup of stale partial uploads and of stored files past their retention."""
     while True:
         try:
             temp_root = Path(settings.cache_dir) / ".temp"
@@ -41,6 +59,7 @@ async def cleanup_loop() -> None:
                                 entry.unlink(missing_ok=True)
                     except OSError as e:
                         logger.debug("Cleanup skip for %s: %s", entry, e)
+            await remove_expired_files(redis_conn)
         except Exception as e:
             logger.error("Cleanup loop error: %s", e)
         await asyncio.sleep(3600)
@@ -52,7 +71,7 @@ async def lifespan(app: FastAPI):
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     app.state.arq_pool = await create_pool(redis_settings)
     app.state.redis = aioredis.from_url(settings.redis_url)
-    cleanup_task = asyncio.create_task(cleanup_loop())
+    cleanup_task = asyncio.create_task(cleanup_loop(app.state.redis))
     yield
     cleanup_task.cancel()
     try:
@@ -74,6 +93,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(InvalidFilenameError)
+async def invalid_filename_handler(request: Request, exc: InvalidFilenameError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
 
 app.include_router(video.router, prefix="/api/video", tags=["Video"])
 app.include_router(processing.router, prefix="/api/process", tags=["Processing"])

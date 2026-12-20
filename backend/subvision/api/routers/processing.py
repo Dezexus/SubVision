@@ -1,6 +1,5 @@
 import logging
 import uuid
-import os
 import json
 import asyncio
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request, BackgroundTasks
@@ -11,7 +10,9 @@ from pydantic import BaseModel
 
 from subvision.api.schemas import ProcessConfig, RenderConfig, BlurPreviewConfig, BlurSettings
 from subvision.api.dependencies import get_video_path
-from subvision.core.jobs import cancel_job, set_active_job
+from subvision.core.storage import storage_manager
+from subvision.core.utils import validate_filename
+from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, set_active_job
 from subvision.rendering.blur_preview import generate_blur_preview
 from subvision.processing.subtitle_parser import parse_srt
 from subvision.processing.presets import get_all_presets, get_supported_languages, get_preset_config
@@ -22,8 +23,12 @@ router = APIRouter()
 
 async def _register_active_job(redis_conn, pool, client_id: str, job_id: str, filename: str) -> None:
     """Mark job active, store meta, cancel any previous active job for this client."""
-    safe_filename = os.path.basename(filename)
-    await redis_conn.sadd(f"pending_jobs:{safe_filename}", job_id)
+    safe_filename = validate_filename(filename)
+    pending_key = f"pending_jobs:{safe_filename}"
+    await redis_conn.sadd(pending_key, job_id)
+    # A job lost in a worker crash must not protect its file from cleanup forever.
+    await redis_conn.expire(pending_key, ACTIVE_JOB_TTL_SEC)
+    await asyncio.to_thread(storage_manager.touch, safe_filename)
     previous = await set_active_job(redis_conn, client_id, job_id, safe_filename)
     seed = json.dumps(
         {"type": "progress", "current": 0, "total": 0, "eta": "...", "job_id": job_id},
@@ -74,6 +79,7 @@ async def get_process_defaults():
 @router.post("/start")
 async def start_process(config: ProcessConfig, request: Request):
     """Start OCR process."""
+    validate_filename(config.filename)
     try:
         pool = request.app.state.arq_pool
         job_id = f"ocr_{config.client_id}_{uuid.uuid4().hex[:8]}"
@@ -150,6 +156,7 @@ async def preview_blur_frame(config: BlurPreviewConfig):
 @router.post("/render_blur")
 async def render_blur_video(config: RenderConfig, request: Request):
     """Start render blur process."""
+    validate_filename(config.filename)
     try:
         pool = request.app.state.arq_pool
         job_id = f"blur_{config.client_id}_{uuid.uuid4().hex[:8]}"

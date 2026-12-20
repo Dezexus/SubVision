@@ -29,6 +29,7 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379/0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - FILE_RETENTION_DAYS=${FILE_RETENTION_DAYS:-7}
       - USE_NVDEC=${USE_NVDEC:-true}
 
   worker:
@@ -78,7 +79,7 @@ services:
     container_name: subvision_nginx
     restart: unless-stopped
     ports:
-      - "7860:7860"
+      - "${BIND_ADDRESS:-127.0.0.1}:7860:7860"
     depends_on:
       - api
     volumes:

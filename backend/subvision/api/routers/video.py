@@ -56,9 +56,16 @@ async def init_upload(req: UploadInitRequest, request: Request) -> Dict[str, Any
 
 
 @router.post("/upload/chunk")
-async def upload_local_chunk(upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> Dict[str, Any]:
+async def upload_local_chunk(request: Request, upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> Dict[str, Any]:
+    validate_filename(upload_id)
+    if not await request.app.state.redis.exists(f"session:{upload_id}"):
+        raise HTTPException(status_code=404, detail="Unknown or finished upload.")
+    if part_number < 1:
+        raise HTTPException(status_code=400, detail="part_number starts at 1.")
     data = await file.read()
     offset = (part_number - 1) * settings.upload_chunk_size
+    if len(data) > settings.upload_chunk_size or offset + len(data) > settings.max_upload_size:
+        raise HTTPException(status_code=413, detail="Upload is too large.")
     success = await storage_manager.save_chunk(upload_id, data, offset)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to save chunk.")
@@ -67,7 +74,7 @@ async def upload_local_chunk(upload_id: str = Form(...), part_number: int = Form
 
 @router.post("/upload/complete")
 async def complete_upload(req: UploadCompleteRequest, request: Request) -> VideoMetadata:
-    safe_filename = req.filename
+    safe_filename = validate_filename(req.filename)
     redis_conn = request.app.state.redis
     orig_bytes = await redis_conn.get(f"session:{safe_filename}")
     original_name = orig_bytes.decode("utf-8") if orig_bytes else safe_filename

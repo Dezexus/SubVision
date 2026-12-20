@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     upload_chunk_size: int = DEFAULT_CHUNK_SIZE
     max_upload_size: int = MAX_UPLOAD_SIZE
+    # Days since last use before uploads and renders are deleted; 0 keeps them forever.
+    file_retention_days: float = 7
     frame_cache_size: int = 50
     blur_cache_size: int = 30
 
