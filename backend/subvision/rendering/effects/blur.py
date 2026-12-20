@@ -3,7 +3,6 @@ from typing import Tuple, Dict, Any, Optional, List
 import functools
 import cv2
 import numpy as np
-from subvision.core.gpu_utils import has_cuda, warn_cpu_fallback
 from subvision.rendering.geometry import calculate_text_roi, compute_feather_inner_roi
 
 logger = logging.getLogger(__name__)
@@ -69,7 +68,7 @@ def _resolve_blend_mask(
     return None
 
 
-def _apply_cuda_blur(
+def _apply_blur(
     frame: np.ndarray,
     roi: Tuple[int, int, int, int],
     original_roi: np.ndarray,
@@ -79,83 +78,19 @@ def _apply_cuda_blur(
     inner_roi: Optional[Tuple[int, int, int, int]] = None,
     region_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Apply GPU-accelerated box blur with cached masking."""
-    bx, by, bw, bh = roi
-    gpu_frame = cv2.cuda_GpuMat()
-    gpu_frame.upload(frame)
+    """Box blur with cached masking.
 
-    gpu_roi = cv2.cuda_GpuMat(gpu_frame, (bx, by, bw, bh))
-
-    if sigma > 0:
-        k_size = sigma * 2 + 1
-        # The NPP box filter takes 8UC1/8UC4/32FC1 only, so filter in BGRA.
-        processed_roi = cv2.cuda.cvtColor(gpu_roi, cv2.COLOR_BGR2BGRA)
-        box_filter = cv2.cuda.createBoxFilter(cv2.CV_8UC4, -1, (k_size, k_size))
-        processed_roi = box_filter.apply(processed_roi)
-        processed_roi = box_filter.apply(processed_roi)
-        processed_roi = box_filter.apply(processed_roi)
-        processed_roi = cv2.cuda.cvtColor(processed_roi, cv2.COLOR_BGRA2BGR)
-    else:
-        processed_roi = gpu_roi.clone()
-
-    mask = _resolve_blend_mask(bx, by, bw, bh, feather, alpha, inner_roi, region_mask)
-    if mask is not None:
-        # The cv2.cuda bindings do not fill a dst passed in: use return values,
-        # and copyTo to write into the ROI view. cuda.merge without dst resolves
-        # to the CPU overload, so build the 3-channel mask on the host.
-        gpu_mask_3ch = cv2.cuda_GpuMat()
-        gpu_mask_3ch.upload(cv2.merge([mask, mask, mask]))
-
-        gpu_original_roi = cv2.cuda_GpuMat()
-        gpu_original_roi.upload(original_roi)
-
-        gpu_original_float = gpu_original_roi.convertTo(cv2.CV_32FC3)
-        gpu_blur_float = processed_roi.convertTo(cv2.CV_32FC3)
-
-        blended = cv2.cuda.multiply(gpu_blur_float, gpu_mask_3ch)
-        gpu_ones = cv2.cuda_GpuMat(gpu_mask_3ch.size(), gpu_mask_3ch.type(), (1.0, 1.0, 1.0, 0.0))
-        inverse_mask = cv2.cuda.subtract(gpu_ones, gpu_mask_3ch)
-        original_part = cv2.cuda.multiply(gpu_original_float, inverse_mask)
-        final_float = cv2.cuda.add(blended, original_part)
-        final_float.convertTo(cv2.CV_8UC3).copyTo(gpu_roi)
-    else:
-        processed_roi.copyTo(gpu_roi)
-
-    return gpu_frame.download()
-
-
-def _apply_cpu_blur(
-    frame: np.ndarray,
-    roi: Tuple[int, int, int, int],
-    original_roi: np.ndarray,
-    sigma: int,
-    feather: int,
-    alpha: float,
-    inner_roi: Optional[Tuple[int, int, int, int]] = None,
-    region_mask: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Apply CPU-based box blur with cached masking and downscale optimization."""
+    On the CPU on purpose: the zone is small, so uploading and downloading the
+    whole frame costs more than the blur itself.
+    """
     bx, by, bw, bh = roi
     roi_img = frame[by : by + bh, bx : bx + bw]
 
     if sigma > 0:
         k_size = sigma * 2 + 1
-        if bw > 300 and bh > 100 and sigma > 3:
-            scale = 0.5
-            small_roi = cv2.resize(roi_img, (0, 0), fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
-            small_k = max(3, int(k_size * scale))
-            if small_k % 2 == 0:
-                small_k += 1
-
-            processed_roi = cv2.boxFilter(small_roi, -1, (small_k, small_k))
-            processed_roi = cv2.boxFilter(processed_roi, -1, (small_k, small_k))
-            processed_roi = cv2.boxFilter(processed_roi, -1, (small_k, small_k))
-
-            processed_roi = cv2.resize(processed_roi, (bw, bh), interpolation=cv2.INTER_LINEAR)
-        else:
-            processed_roi = cv2.boxFilter(roi_img, -1, (k_size, k_size))
-            processed_roi = cv2.boxFilter(processed_roi, -1, (k_size, k_size))
-            processed_roi = cv2.boxFilter(processed_roi, -1, (k_size, k_size))
+        processed_roi = cv2.boxFilter(roi_img, -1, (k_size, k_size))
+        processed_roi = cv2.boxFilter(processed_roi, -1, (k_size, k_size))
+        processed_roi = cv2.boxFilter(processed_roi, -1, (k_size, k_size))
     else:
         processed_roi = roi_img.copy()
 
@@ -193,15 +128,7 @@ def apply_blur_to_frame(
     if region_mask is None and inner_roi is None and feather > 0:
         inner_roi = compute_feather_inner_roi((bx, by, bw, bh), feather)
 
-    if has_cuda():
-        try:
-            return _apply_cuda_blur(
-                frame, roi, original_roi, sigma, feather, alpha, inner_roi, region_mask
-            )
-        except cv2.error:
-            warn_cpu_fallback("blur")
-
-    return _apply_cpu_blur(frame, roi, original_roi, sigma, feather, alpha, inner_roi, region_mask)
+    return _apply_blur(frame, roi, original_roi, sigma, feather, alpha, inner_roi, region_mask)
 
 
 class BlurEffect:

@@ -7,6 +7,7 @@ import { useBlurStore } from '../../../store/blurStore';
 import { api } from '../../../shared/api';
 import { getApiErrorMessage } from '../../../shared/lib/errors';
 import { useUIStore } from '../../../store/uiStore';
+import type { LibraryFile } from '../../../types';
 import { translate } from '../../../i18n';
 import { clearFrameCache } from '../hooks/useVideoFrame';
 import { formatExtensions, useVideoExtensions } from '../queries/useAllowedExtensionsQuery';
@@ -20,7 +21,8 @@ export class UploadCancelledError extends Error {
 }
 
 /**
- * Mutation hook for uploading a video file and initializing the project state.
+ * Mutation hook for opening a video, uploaded from the browser (File) or taken
+ * from the server-side folder (LibraryFile), and initializing the project state.
  */
 export function useUploadVideo() {
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -35,11 +37,12 @@ export function useUploadVideo() {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const mutation = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async (source: File | LibraryFile) => {
+      const isUpload = source instanceof File;
       const hasValidExt = validExtensions.some((ext) =>
-        file.name.toLowerCase().endsWith(ext)
+        (isUpload ? source.name : source.path).toLowerCase().endsWith(ext)
       );
-      if (!hasValidExt && !file.type.startsWith('video/')) {
+      if (!hasValidExt && !(isUpload && source.type.startsWith('video/'))) {
         throw new Error(translate('welcome.invalidFileType', { exts: formatExtensions(validExtensions) }));
       }
 
@@ -48,12 +51,14 @@ export function useUploadVideo() {
       // Regions and track names belong to the previous video.
       useVideoStore.getState().resetTracks();
       clearFrameCache();
-      setUploadProgress(0);
+      // Nothing is uploaded from the folder, so there is only the processing stage.
+      setUploadProgress(isUpload ? 0 : 100);
 
       const controller = new AbortController();
       abortRef.current = controller;
       try {
-        return await api.uploadVideo(file, {
+        if (!isUpload) return await api.openLibraryVideo(source.path, controller.signal);
+        return await api.uploadVideo(source, {
           onProgress: setUploadProgress,
           signal: controller.signal,
         });
@@ -64,9 +69,9 @@ export function useUploadVideo() {
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    onSuccess: (metadata, file) => {
+    onSuccess: (metadata, source) => {
       setMetadata(metadata);
-      setFile(file);
+      setFile(source instanceof File ? source : null);
     },
     onError: (err: unknown) => {
       if (err instanceof UploadCancelledError) return;

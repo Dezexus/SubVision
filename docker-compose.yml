@@ -26,17 +26,17 @@ services:
     volumes:
       - subvision_uploads:/app/backend/uploads
       - ./backend:/app/backend
+      - ${MEDIA_DIR:-./media}:/media:ro
     environment:
       - REDIS_URL=redis://redis:6379/0
+      - LIBRARY_DIR=/media
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - USE_NVDEC=${USE_NVDEC:-true}
+      - FILE_RETENTION_DAYS=${FILE_RETENTION_DAYS:-7}
 
   worker:
     build:
       context: .
       target: worker
-      args:
-        CUDA_ARCH_BIN: ${CUDA_ARCH_BIN:-12.0}
     init: true
     container_name: subvision_worker
     restart: unless-stopped
@@ -55,7 +55,6 @@ services:
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
       - REDIS_URL=redis://redis:6379/0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - USE_NVDEC=${USE_NVDEC:-true}
       - PADDLE_GPU_MEMORY_FRACTION=${PADDLE_GPU_MEMORY_FRACTION:-0.35}
     deploy:
       resources:
@@ -78,7 +77,7 @@ services:
     container_name: subvision_nginx
     restart: unless-stopped
     ports:
-      - "7860:7860"
+      - "${BIND_ADDRESS:-127.0.0.1}:7860:7860"
     depends_on:
       - api
     volumes:

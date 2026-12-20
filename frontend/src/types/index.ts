@@ -11,13 +11,28 @@ export interface VideoMetadata {
   fps: number;
   duration: number;
   display_aspect_ratio: number;
+  /** Bits per color channel; missing in projects saved before it was reported. */
+  bit_depth?: number;
+}
+
+/** A video in the user's folder on the server side. */
+export interface LibraryFile {
+  /** Relative to the folder, with forward slashes. */
+  path: string;
+  size: number;
+  modified: number;
+}
+
+export interface LibraryListing {
+  /** False when no folder is configured. */
+  available: boolean;
+  files: LibraryFile[];
 }
 
 export interface PresetConfig {
   step: number;
   min_conf: number;
   smart_skip: boolean;
-  denoise_strength: number;
   motion_mse_thresh?: number;
   gap_tolerance?: number;
   min_event_frames_mult?: number;
@@ -47,7 +62,6 @@ export interface ProcessConfig {
   step?: number;
   conf_threshold?: number;
   min_conf?: number;
-  denoise_strength?: number;
   smart_skip?: boolean;
   motion_mse_thresh?: number;
   gap_tolerance?: number;
@@ -69,6 +83,8 @@ export interface BlurSettings {
   width_multiplier: number;
   height_multiplier?: number;
   encoder: string;
+  /** Output quality, the same for every track; missing means normal. */
+  quality?: 'normal' | 'high' | 'max';
 }
 
 export interface RenderConfig {

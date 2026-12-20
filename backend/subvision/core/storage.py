@@ -2,6 +2,7 @@ import os
 import shutil
 import logging
 import asyncio
+import time
 from typing import Dict
 
 logger = logging.getLogger(__name__)
@@ -17,6 +18,15 @@ class StorageManager:
         os.makedirs(self.upload_dir, exist_ok=True)
         os.makedirs(self.temp_dir, exist_ok=True)
 
+    @staticmethod
+    def _inside(directory: str, filename: str) -> str:
+        """Join and refuse anything that is not directly inside ``directory``."""
+        root = os.path.realpath(directory)
+        path = os.path.realpath(os.path.join(root, filename))
+        if os.path.dirname(path) != root:
+            raise ValueError(f"Path escapes the storage directory: {filename!r}")
+        return path
+
     def _get_lock(self, filename: str) -> asyncio.Lock:
         if filename not in self._locks:
             self._locks[filename] = asyncio.Lock()
@@ -28,7 +38,7 @@ class StorageManager:
             logger.error("Invalid chunk payload or offset %s for %s", offset, filename)
             return False
 
-        temp_path = os.path.join(self.temp_dir, filename)
+        temp_path = self._inside(self.temp_dir, filename)
 
         def _write_chunk() -> bool:
             if offset > 0 and not os.path.exists(temp_path):
@@ -50,8 +60,8 @@ class StorageManager:
 
     async def complete_local_upload(self, filename: str) -> bool:
         """Complete upload and move file to main directory."""
-        temp_path = os.path.join(self.temp_dir, filename)
-        final_path = os.path.join(self.upload_dir, filename)
+        temp_path = self._inside(self.temp_dir, filename)
+        final_path = self._inside(self.upload_dir, filename)
 
         lock = self._get_lock(filename)
         async with lock:
@@ -69,7 +79,7 @@ class StorageManager:
 
     async def copy_from(self, key: str, dest: str) -> bool:
         """Copy a stored file to a destination path."""
-        src = os.path.join(self.upload_dir, key)
+        src = self._inside(self.upload_dir, key)
         if not os.path.exists(src):
             return False
         try:
@@ -81,7 +91,7 @@ class StorageManager:
 
     async def copy_to(self, src: str, key: str) -> bool:
         """Copy a local file into storage."""
-        dest = os.path.join(self.upload_dir, key)
+        dest = self._inside(self.upload_dir, key)
         try:
             await asyncio.to_thread(shutil.copy2, src, dest)
             return True
@@ -89,9 +99,31 @@ class StorageManager:
             logger.error("Failed to copy %s into storage key %s: %s", src, key, e)
             return False
 
+    async def import_file(self, src: str, key: str) -> bool:
+        """Copy an outside file into storage. It appears under ``key`` only when complete."""
+        temp_path = self._inside(self.temp_dir, key)
+        final_path = self._inside(self.upload_dir, key)
+
+        def _import() -> None:
+            try:
+                # copyfile, not copy2: the original's old mtime would count as expired.
+                shutil.copyfile(src, temp_path)
+                os.replace(temp_path, final_path)
+            except BaseException:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+                raise
+
+        try:
+            await asyncio.to_thread(_import)
+            return True
+        except OSError as e:
+            logger.error("Failed to import %s: %s", src, e)
+            return False
+
     async def delete_file(self, filename: str) -> bool:
         """Delete file from storage."""
-        file_path = os.path.join(self.upload_dir, filename)
+        file_path = self._inside(self.upload_dir, filename)
         if os.path.exists(file_path):
             try:
                 await asyncio.to_thread(os.remove, file_path)
@@ -100,6 +132,19 @@ class StorageManager:
                 logger.error("Failed to delete %s: %s", filename, e)
                 return False
         return True
+
+    def touch(self, filename: str) -> None:
+        """Mark a stored file as used now; retention counts from its last use."""
+        try:
+            os.utime(self._inside(self.upload_dir, filename))
+        except FileNotFoundError:
+            pass
+
+    def list_expired(self, max_age_sec: float) -> list[str]:
+        """Stored files (no directories or dotfiles) unused for longer than max_age_sec."""
+        cutoff = time.time() - max_age_sec
+        with os.scandir(self.upload_dir) as entries:
+            return sorted(e.name for e in entries if e.is_file(follow_symlinks=False) and not e.name.startswith(".") and e.stat().st_mtime < cutoff)
 
 
 storage_manager = StorageManager()

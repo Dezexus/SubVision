@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { API_URL } from './config';
-import type { VideoMetadata } from '../../types';
+import type { LibraryListing, VideoMetadata } from '../../types';
 
 const CHUNK_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
@@ -66,7 +66,7 @@ export const videoApi = {
       const end = Math.min(start + chunkSize, file.size);
       const chunk = file.slice(start, end);
 
-      await withRetry(() => {
+      await withRetry((): Promise<unknown> => {
         if (urls && urls.length > 0) {
           return axios.put(urls[i], chunk, {
             headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -89,6 +89,16 @@ export const videoApi = {
       total_chunks: totalChunks
     }, { signal });
     return completeRes.data as VideoMetadata;
+  },
+
+  getLibrary: async (): Promise<LibraryListing> => {
+    const response = await axios.get(`${API_URL}/video/library`);
+    return response.data;
+  },
+
+  openLibraryVideo: async (path: string, signal?: AbortSignal): Promise<VideoMetadata> => {
+    const response = await axios.post(`${API_URL}/video/library/open`, { path }, { signal });
+    return response.data;
   },
 
   getFrameBlob: async (filename: string, frameIndex: number, signal?: AbortSignal) => {

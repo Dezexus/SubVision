@@ -5,7 +5,6 @@ ConfigType = dict[str, int | float | bool]
 DEFAULT_CONFIG: ConfigType = {
     "step": 3,
     "min_conf": 85,
-    "denoise_strength": 2,
     "smart_skip": True,
     "motion_mse_thresh": 22.0,
     "gap_tolerance": 3,
@@ -22,7 +21,6 @@ PRESETS_DELTAS: dict[str, dict[str, Any]] = {
         "config": {
             "step": 1,
             "min_conf": 85,
-            "denoise_strength": 5,
             "smart_skip": False,
             "motion_mse_thresh": 12.0,
             "gap_tolerance": 5,
@@ -33,7 +31,6 @@ PRESETS_DELTAS: dict[str, dict[str, Any]] = {
         "config": {
             "step": 3,
             "min_conf": 85,
-            "denoise_strength": 2,
             "smart_skip": True,
             "motion_mse_thresh": 22.0,
             "gap_tolerance": 3,
@@ -56,7 +53,6 @@ SUPPORTED_LANGUAGES: list[dict[str, str]] = [
 _OVERRIDE_KEYS: tuple[str, ...] = (
     "step",
     "min_conf",
-    "denoise_strength",
     "smart_skip",
     "motion_mse_thresh",
     "gap_tolerance",

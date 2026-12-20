@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from subvision.core.timeline import Timeline
 from subvision.processing.presets import resolve_config, get_preset_config
 from subvision.processing.filters import ImagePipeline
 from subvision.processing.aggregator import SubtitleAggregator, SubtitleEvent
@@ -136,6 +137,8 @@ def test_smart_skip_reuses_result_without_ocr(monkeypatch):
     from subvision.processing.pipeline import run_ocr_pipeline
 
     class FakeVideo:
+        timeline = Timeline(10.0)
+
         def __init__(self, _path, step=1):
             self.width, self.height, self.fps = 100, 20, 1.0
             self.total_frames = 2
@@ -185,7 +188,7 @@ def test_smart_skip_reuses_result_without_ocr(monkeypatch):
 
     result = run_ocr_pipeline(
         "unused.mp4",
-        {"preset": "⚖️ Balance", "smart_skip": True, "denoise_strength": 0, "step": 1},
+        {"preset": "⚖️ Balance", "smart_skip": True, "step": 1},
         Reporter(),
         Cancellation(),
     )
@@ -201,6 +204,8 @@ def test_failed_inference_is_not_repeated_by_smart_skip(monkeypatch):
     results = [None, ok]
 
     class FakeVideo:
+        timeline = Timeline(10.0)
+
         def __init__(self, _path, step=1):
             self.width, self.height, self.fps = 100, 20, 10.0
             self.total_frames = 8
@@ -235,7 +240,7 @@ def test_failed_inference_is_not_repeated_by_smart_skip(monkeypatch):
 
     items = run_ocr_pipeline(
         "unused.mp4",
-        {"preset": "⚖️ Balance", "smart_skip": True, "denoise_strength": 0, "step": 1},
+        {"preset": "⚖️ Balance", "smart_skip": True, "step": 1},
         Quiet(),
         Cancellation(),
     )

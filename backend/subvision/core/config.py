@@ -10,14 +10,17 @@ class Settings(BaseSettings):
     cache_dir: str = "uploads"
     redis_url: str = "redis://redis:6379/0"
     log_level: str = "INFO"
+    # Read-only folder with the user's videos, opened without a browser upload. Missing: feature off.
+    library_dir: str = "library"
 
     upload_chunk_size: int = DEFAULT_CHUNK_SIZE
     max_upload_size: int = MAX_UPLOAD_SIZE
+    # Days since last use before uploads and renders are deleted; 0 keeps them forever.
+    file_retention_days: float = 7
     frame_cache_size: int = 50
     blur_cache_size: int = 30
 
     paddle_gpu_memory_fraction: float = 0.35
-    use_nvdec: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -10,14 +10,14 @@ Run backend commands from `backend/`. `StaticFiles(directory="uploads")` and `ca
 
 ```bash
 # Backend
-pip install -r requirements.txt -r requirements-dev.txt
-pytest -v                                   # no Redis or GPU needed
-pytest tests/test_jobs_cancel.py::test_parse_client_id_from_job_id  # single test
-ruff check subvision tests
-ruff format subvision tests
-uvicorn subvision.main:app --reload --port 8000
-pip install -r requirements-worker.txt      # worker only, needs the GPU stack
-arq subvision.worker.WorkerSettings
+uv sync                                     # .venv from uv.lock
+uv run pytest -v                            # needs ffmpeg in PATH, no Redis or GPU
+uv run pytest tests/test_jobs_cancel.py::test_parse_client_id_from_job_id  # single test
+uv run ruff check subvision tests
+uv run ruff format subvision tests
+uv run uvicorn subvision.main:app --reload --port 8000
+uv sync --extra worker                      # worker only, Linux with the GPU stack
+uv run arq subvision.worker.WorkerSettings
 
 # Frontend (from frontend/)
 npm run dev                                 # proxies /api and /ws to localhost:8000
@@ -31,12 +31,12 @@ npm run build
 docker compose up --build
 ```
 
-- Typecheck with `npx tsc -b`, not `tsc --noEmit`. The root `tsconfig.json` only holds project references, so `--noEmit` checks zero files, including in the pre-commit hook.
+- Typecheck with `npx tsc -b`, not `tsc --noEmit`. The root `tsconfig.json` only holds project references, so `--noEmit` checks zero files.
 - Settings read `.env` from the working directory, so the repo-root `.env` is not loaded when running from `backend/`. Outside Docker, set `REDIS_URL=redis://localhost:6379/0`; the default host `redis` only resolves inside Compose.
-- The first worker image build compiles OpenCV with CUDA (45–90 min). Avoid rebuilding it casually. Compose mounts `./backend` into both `api` and `worker`, so Python changes only need a container restart.
-- The worker image targets CUDA 12.9 and `CUDA_ARCH_BIN=12.0` (RTX 50xx, `sm_120`). Paddle and any `nvidia-*-cu12` wheels must stay on CUDA 12.8 or newer, or kernels fail with `no kernel image is available`; the build asserts this. Paddle's errors do not raise, so a mismatch shows up as slow or wrong OCR, not a crash.
-- In the worker, the pip OpenCV wheel from `requirements.txt` would shadow the CUDA build, so the Dockerfile overwrites `cv2/` with it but keeps the `opencv-contrib-python` metadata, which PaddleX checks through `importlib.metadata`.
-- Pinned deps: edit `requirements*.in` or `pyproject.toml`, and keep `requirements*.txt` in sync.
+- Both images share the `python-base` stage (Debian, system ffmpeg with NVENC, the `uv.lock` environment in `/opt/venv`); the worker adds Paddle through the `worker` extra. Nothing is compiled. Compose mounts `./backend` into both `api` and `worker`, so Python changes only need a container restart.
+- The worker image targets CUDA 12.9 and has to support RTX 50xx (`sm_120`). Paddle and any `nvidia-*-cu12` wheels must stay on CUDA 12.8 or newer, or kernels fail with `no kernel image is available`; the build asserts this in `backend/docker_check.py`. Paddle's errors do not raise, so a mismatch shows up as slow or wrong OCR, not a crash.
+- OpenCV is the CPU `opencv-contrib-python`, not the headless build: PaddleX requires it by that name, and two OpenCV wheels would overwrite each other in `cv2/`.
+- Dependencies: edit `backend/pyproject.toml`, then run `uv lock`. The first lock on a machine downloads the 2.2 GB Paddle wheel to hash it. Both ffmpeg 5.1 (Docker) and current releases have to accept the command lines the code builds.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ nginx:7860 → api (FastAPI) → Valkey/Redis ← worker (ARQ, GPU)
                     └── uploads/ shared volume ──┘
 ```
 
-**Two runtimes, one package.** `subvision.main` (API) and `subvision.worker` (ARQ) share `backend/subvision/`, but the `api` image has no CUDA or Paddle. Anything the API imports must work on CPU, including `rendering/blur_preview.py`, which runs in the API process. Keep GPU-only imports in worker-side paths or inside functions. `core/gpu_utils.py` falls back to CPU when CUDA is unavailable.
+**Two runtimes, one package.** `subvision.main` (API) and `subvision.worker` (ARQ) share `backend/subvision/`, but the `api` image has no CUDA or Paddle. Anything the API imports must work on CPU, including `rendering/blur_preview.py`, which runs in the API process. Keep GPU-only imports in worker-side paths or inside functions. Only Paddle and NVENC use the GPU. Image work is OpenCV on the CPU on purpose: the zones are small, so uploading them costs more than the work.
 
 **Packages.** `api/` holds routers and schemas, `core/` holds shared infrastructure, `domain/` holds pydantic models, `processing/` holds OCR, and `rendering/` holds blur/inpaint output. Pipelines depend only on the `Protocol`s in `processing/interfaces.py` and `rendering/interfaces.py`. The concrete `RedisEventBus`, `TaskReporter`, and `RedisCancellationToken` live in `worker.py`.
 
@@ -65,13 +65,27 @@ Cancellation sets the Redis key `job:{id}:cancel`, which the worker polls at mos
 
 To add a job kind, update `WorkerSettings.functions`, `job_kind`, and `bindActiveJobId`. To add a WebSocket event, also update `WebSocketMessage` in `frontend/src/types/index.ts`.
 
+### Frame times
+
+`core/timeline.py` maps frame numbers to real times. OCR, refinement and effect maps work in nominal time (`frame / average fps`); `Timeline.to_real` converts finished cues, and `to_nominal` converts them back for a render. Both are no-ops for a constant frame rate. Times count from the first video frame, even if the container starts earlier. The frontend's frame index means `time * fps`, and `extract_frame_cv2` finds the frame shown at that time.
+
 ### Pipelines
 
-- **OCR** (`processing/pipeline.py`): sample every `step` frames → crop ROI → skip unchanged frames by motion → denoise → Paddle → `SubtitleAggregator` → `edge_refine` re-OCRs around each boundary for frame-accurate timing. Every OCR call runs detection plus recognition: recognition alone on the full ROI misreads text at confidence above the threshold. Presets in `processing/presets.py` are keyed by emoji strings such as `"⚖️ Balance"`, which the frontend also uses as IDs.
+- **OCR** (`processing/pipeline.py`): sample every `step` frames → crop ROI → skip unchanged frames by motion → Paddle, in batches of `OCR_BATCH` → `SubtitleAggregator` → `edge_refine` re-OCRs around each boundary for frame-accurate timing, reusing text already read on the same frames (`known_texts`). There is no denoising: on noisy and heavily compressed copies it did not improve the text and took a third of the time. Every OCR call runs detection plus recognition: recognition alone on the full ROI misreads text at confidence above the threshold. Presets in `processing/presets.py` are keyed by emoji strings such as `"⚖️ Balance"`, which the frontend also uses as IDs.
 - **Tracks**: `ProcessConfig.rois` holds up to 3 ROIs; each is a subtitle track with its own `ImagePipeline` and `SubtitleAggregator`, and items carry `track` (missing means 0). An empty ROI means the whole frame only for track 0; empty extra regions are skipped. Edge refine runs all tracks in one video pass and snaps abutting cues only within a track. Rendering builds one effect per track from `track_blur_settings` (falling back to `blur_settings`), and SRT export writes one file per track.
-- **Render** (`rendering/pipeline.py`): `RenderTaskConfig.build_effects()` picks `BlurEffect`, or `InpaintEffect` alone for `hybrid` mode. Do not stack them: `InpaintEffect` applies its own ring blur, and a full-ROI blur would smear the reconstructed background. Frames go through `AsyncVideoWriter`: NVENC through PyAV if its wheel has it, otherwise piped to the system ffmpeg's `h264_nvenc`, with libx264 as the last fallback. Then `FFmpegTranscoder` muxes audio and restores aspect ratio. Paddle GPU memory is released before rendering.
+- **Render** (`rendering/pipeline.py`): `RenderTaskConfig.build_effects()` picks `BlurEffect`, or `InpaintEffect` alone for `hybrid` mode. Do not stack them: `InpaintEffect` applies its own ring blur, and a full-ROI blur would smear the reconstructed background. Frames go through `AsyncVideoWriter`: NVENC through PyAV if its wheel has it, otherwise piped to the system ffmpeg's `h264_nvenc`, with libx264 as the last fallback. Then `FFmpegTranscoder` copies every audio track (AAC only if the container refuses the codec) and restores aspect ratio. Variable frame rate frames are piped as NUT, because raw video has no timestamps. WebM sources render to MKV. Effects run in threads (`core/parallel.py`), so `apply` must not keep state between frames.
+- **Deep color** (`rendering/deep_color.py`): sources above 8 bits render to 10-bit HEVC. Effects still see 8-bit BGR; only the pixels they change are written back to the 10-bit planes. NVENC in ffmpeg before 8 drops HDR10 metadata, so the writer inserts the SEI itself.
+- Paddle GPU memory is released before rendering.
+
+### Storage
+
+`core/library.py` lists the user's folder (`MEDIA_DIR`, mounted read-only at `/media`). Opening a video copies it into storage, so deletion and retention never touch the original.
+
+Client-supplied names pass `validate_filename`, which rejects paths with HTTP 400, and `StorageManager` refuses to leave its directory. `cleanup_loop` deletes files unused for `FILE_RETENTION_DAYS`, except those with a `pending_jobs:{file}` key; starting a job refreshes a file's age.
 
 ### Frontend
+
+Video frames are decoded in the browser by `features/editor/lib/frameDecoder.ts` (WebCodecs through Mediabunny). `GET /api/video/frame` is the fallback, and both must pick the same frame for an index.
 
 React 19, Zustand, TanStack Query, Tailwind 4. `src/features/<domain>/` holds `components/`, `hooks/`, `queries/`, and `mutations/`, and `src/shared/` holds the API client, utilities, and UI. Stores in `src/store/` are split by domain; `processingStore` owns subtitles, undo/redo, and job state.
 

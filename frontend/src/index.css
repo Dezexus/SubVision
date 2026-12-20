@@ -29,6 +29,14 @@
   --color-border-hover: #6b6b6b;
 
   --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.2);
+
+  --animate-rise-in: rise-in 0.3s ease-out backwards;
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
 }
 
 @layer base {

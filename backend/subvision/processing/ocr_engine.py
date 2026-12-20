@@ -9,6 +9,10 @@ logger = logging.getLogger(__name__)
 _MAX_ENGINE_CACHE = 3
 
 
+# Images per OCR call; callers collect this many before asking for results.
+OCR_BATCH = 8
+
+
 class PaddleWrapper:
     DET_PARAMS = {
         "text_det_limit_side_len": 2500,
@@ -16,7 +20,7 @@ class PaddleWrapper:
         "text_det_thresh": 0.3,
         "text_det_box_thresh": 0.6,
         "text_det_unclip_ratio": 1.5,
-        "text_recognition_batch_size": 8,
+        "text_recognition_batch_size": OCR_BATCH,
     }
 
     def __init__(self, lang: str = "en", use_gpu: bool = True) -> None:
@@ -58,7 +62,15 @@ class PaddleWrapper:
             logging.warning("Failed to detect Paddle CUDA support, falling back to CPU: %s", e)
         return "cpu"
 
+    def _predict_one(self, frame: np.ndarray) -> Any:
+        try:
+            return list(self.ocr.predict(np.ascontiguousarray(frame)))
+        except Exception as e:
+            logger.error("OCR inference failed for frame: %s", e)
+            return None
+
     def predict_batch(self, frames: list[np.ndarray]) -> list[Any]:
+        """One result per image, None where inference failed."""
         if not frames:
             return []
 
@@ -66,12 +78,14 @@ class PaddleWrapper:
         with self._inference_lock:
             for start in range(0, len(frames), self._batch_size):
                 chunk = frames[start : start + self._batch_size]
-                for frame in chunk:
-                    try:
-                        results.append(self.ocr.predict(np.ascontiguousarray(frame)))
-                    except Exception as e:
-                        logging.error("OCR inference failed for frame: %s", e)
-                        results.append(None)
+                try:
+                    found = list(self.ocr.predict([np.ascontiguousarray(frame) for frame in chunk]))
+                    if len(found) != len(chunk):
+                        raise RuntimeError(f"expected {len(chunk)} results, got {len(found)}")
+                    results.extend([result] for result in found)
+                except Exception as e:
+                    logger.warning("OCR of a batch failed, retrying frame by frame: %s", e)
+                    results.extend(self._predict_one(frame) for frame in chunk)
         return results
 
     @staticmethod

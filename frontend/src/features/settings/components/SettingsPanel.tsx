@@ -63,7 +63,6 @@ export const SettingsPanel = () => {
       languages: config.languages || 'en',
       step: config.step,
       conf_threshold: config.conf_threshold,
-      denoise_strength: config.denoise_strength,
       smart_skip: config.smart_skip,
       motion_mse_thresh: config.motion_mse_thresh,
       gap_tolerance: config.gap_tolerance,

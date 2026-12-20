@@ -9,11 +9,12 @@ from fastapi.responses import StreamingResponse, FileResponse
 from io import BytesIO
 from pydantic import BaseModel, ValidationError
 from subvision.core.video_io import get_video_info, get_frame_image, generate_video_preview, get_video_dar, get_video_metadata
-from subvision.api.schemas import VideoMetadata, PreviewConfig
+from subvision.api.schemas import LibraryListing, LibraryOpenRequest, PreviewConfig, VideoMetadata
 from subvision.api.dependencies import get_video_path
 from subvision.api.websockets.manager import connection_manager
 from subvision.core.storage import storage_manager
 from subvision.core.config import settings
+from subvision.core.library import list_library, resolve_library_path
 from subvision.core.utils import validate_filename
 from subvision.core.constants import ALLOWED_VIDEO_EXTENSIONS
 from arq.jobs import Job
@@ -56,9 +57,16 @@ async def init_upload(req: UploadInitRequest, request: Request) -> Dict[str, Any
 
 
 @router.post("/upload/chunk")
-async def upload_local_chunk(upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> Dict[str, Any]:
+async def upload_local_chunk(request: Request, upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> Dict[str, Any]:
+    validate_filename(upload_id)
+    if not await request.app.state.redis.exists(f"session:{upload_id}"):
+        raise HTTPException(status_code=404, detail="Unknown or finished upload.")
+    if part_number < 1:
+        raise HTTPException(status_code=400, detail="part_number starts at 1.")
     data = await file.read()
     offset = (part_number - 1) * settings.upload_chunk_size
+    if len(data) > settings.upload_chunk_size or offset + len(data) > settings.max_upload_size:
+        raise HTTPException(status_code=413, detail="Upload is too large.")
     success = await storage_manager.save_chunk(upload_id, data, offset)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to save chunk.")
@@ -67,7 +75,7 @@ async def upload_local_chunk(upload_id: str = Form(...), part_number: int = Form
 
 @router.post("/upload/complete")
 async def complete_upload(req: UploadCompleteRequest, request: Request) -> VideoMetadata:
-    safe_filename = req.filename
+    safe_filename = validate_filename(req.filename)
     redis_conn = request.app.state.redis
     orig_bytes = await redis_conn.get(f"session:{safe_filename}")
     original_name = orig_bytes.decode("utf-8") if orig_bytes else safe_filename
@@ -78,6 +86,11 @@ async def complete_upload(req: UploadCompleteRequest, request: Request) -> Video
     if not success:
         raise HTTPException(status_code=500, detail="Failed to complete storage upload.")
 
+    return await _describe_video(safe_filename, original_name)
+
+
+async def _describe_video(safe_filename: str, original_name: str) -> VideoMetadata:
+    """Metadata of a stored video for the UI; 400 if it cannot be decoded."""
     video_path = get_video_path(safe_filename)
     info = await asyncio.to_thread(get_video_info, video_path)
 
@@ -95,8 +108,32 @@ async def complete_upload(req: UploadCompleteRequest, request: Request) -> Video
     duration = meta["total_frames"] / fps if fps > 0 else 0
 
     return VideoMetadata(
-        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=info.corrected_width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar
+        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=info.corrected_width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar, bit_depth=meta["bit_depth"]
     )
+
+
+@router.get("/library")
+async def get_library() -> LibraryListing:
+    files = await asyncio.to_thread(list_library, settings.library_dir)
+    return LibraryListing(available=files is not None, files=files or [])
+
+
+@router.post("/library/open")
+async def open_library_video(req: LibraryOpenRequest, request: Request) -> VideoMetadata:
+    """Copy a library video into storage. The original is never modified or deleted."""
+    source = await asyncio.to_thread(resolve_library_path, settings.library_dir, req.path)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Video not found in the library.")
+    original_name = os.path.basename(source)
+    safe_filename = f"{uuid.uuid4().hex}{os.path.splitext(source)[1].lower()}"
+    if not await storage_manager.import_file(source, safe_filename):
+        raise HTTPException(status_code=500, detail="Failed to copy the video from the library.")
+    await request.app.state.redis.setex(f"original_name:{safe_filename}", 7776000, original_name)
+    try:
+        return await _describe_video(safe_filename, original_name)
+    except HTTPException:
+        await storage_manager.delete_file(safe_filename)
+        raise
 
 
 @router.delete("/delete/{filename}")
@@ -131,7 +168,7 @@ def _download_media_type(filename: str) -> str:
         return "application/json"
     if ext in (".srt", ".vtt"):
         return "text/plain; charset=utf-8"
-    return "video/mp4"
+    return {".mkv": "video/x-matroska", ".webm": "video/webm", ".mov": "video/quicktime", ".avi": "video/x-msvideo"}.get(ext, "video/mp4")
 
 
 @router.get("/download/{filename}")

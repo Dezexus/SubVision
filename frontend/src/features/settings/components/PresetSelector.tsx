@@ -26,7 +26,6 @@ export const PresetSelector: React.FC = () => {
       preset: preset.id,
       step: preset.config.step,
       conf_threshold: preset.config.min_conf,
-      denoise_strength: preset.config.denoise_strength,
       smart_skip: preset.config.smart_skip,
       motion_mse_thresh: preset.config.motion_mse_thresh,
       gap_tolerance: preset.config.gap_tolerance,

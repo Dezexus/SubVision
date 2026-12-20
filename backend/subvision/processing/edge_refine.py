@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from subvision.processing.ocr_engine import PaddleWrapper
+from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper
 from subvision.processing.text_utils import is_similar, normalize_text
 from subvision.processing.video_reader import VideoProvider
 
@@ -133,6 +133,7 @@ def refine_subtitle_boundaries(
     abut_gap_max: float = 0.08,
     cancellation: Any | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    known_texts: dict[tuple[int, int], str] | None = None,
 ) -> list[SubtitleItem]:
     """
     Re-OCR every frame in a ±window around each coarse start/end and snap
@@ -140,6 +141,9 @@ def refine_subtitle_boundaries(
 
     ``image_pipeline`` is one pipeline, or a list indexed by each item's
     ``track``; all tracks are refined in a single pass over the video.
+
+    ``known_texts`` holds the text already recognised per (track, frame). Those
+    frames are not OCRed again, and with nothing left to read the video pass is skipped.
     """
     pipelines = image_pipeline if isinstance(image_pipeline, list) else [image_pipeline]
     if not items or fps <= 0:
@@ -161,46 +165,66 @@ def refine_subtitle_boundaries(
             for frame_idx in range(lo, hi + 1):
                 cues_by_frame.setdefault(frame_idx, []).append(i)
 
-    max_needed = max(needed)
     presence_by_cue: list[dict[int, bool]] = [{} for _ in items]
+    known = known_texts or {}
 
-    reporter_log_every = max(1, len(needed) // 10)
-    scanned = 0
-
-    video = VideoProvider(video_path, step=1, use_hwaccel=True)
-    try:
-        for frame_idx, _timestamp, frame in video:
-            if cancellation is not None and getattr(cancellation, "is_cancelled_sync", lambda: False)():
-                logger.info("Edge refine cancelled.")
-                return items
-            if frame_idx > max_needed:
-                break
-            if frame_idx not in needed:
-                continue
-
-            cue_ids = cues_by_frame.get(frame_idx, [])
-            # OCR only the tracks that have an edge near this frame.
-            texts: dict[int, str] = {}
-            for track in sorted({_track_of(items[i]) for i in cue_ids}):
-                text = ""
-                pipeline = pipelines[track] if track < len(pipelines) else pipelines[0]
-                roi = pipeline.crop_roi(frame)
-                if roi is not None:
-                    final_img = pipeline.apply_filters_to_roi(roi)
-                    if final_img is not None:
-                        raw = ocr_engine.predict_batch([final_img])
-                        text, _conf = PaddleWrapper.parse_results(raw[0], min_conf)
-                texts[track] = text
-
-            for i in cue_ids:
-                text = texts[_track_of(items[i])]
+    def note_text(frame_idx: int, track: int, text: str) -> None:
+        for i in cues_by_frame[frame_idx]:
+            if _track_of(items[i]) == track:
                 presence_by_cue[i][frame_idx] = text_matches_cue(text, str(items[i].get("text", "")))
 
-            scanned += 1
-            if on_progress and scanned % reporter_log_every == 0:
-                on_progress(scanned, len(needed))
-    finally:
-        video.release()
+    # OCR only the tracks that have an edge near a frame, and only where the text is not known yet.
+    to_read: dict[int, list[int]] = {}
+    for frame_idx in needed:
+        for track in sorted({_track_of(items[i]) for i in cues_by_frame.get(frame_idx, [])}):
+            if (track, frame_idx) in known:
+                note_text(frame_idx, track, known[(track, frame_idx)])
+            else:
+                to_read.setdefault(frame_idx, []).append(track)
+
+    batch: list[tuple[int, int, Any]] = []
+
+    def read_batch() -> None:
+        results = ocr_engine.predict_batch([image for _, _, image in batch])
+        for (frame_idx, track, _), raw in zip(batch, results, strict=True):
+            text, _conf = PaddleWrapper.parse_results(raw, min_conf)
+            note_text(frame_idx, track, text)
+        batch.clear()
+
+    reporter_log_every = max(1, len(to_read) // 10)
+    scanned = 0
+
+    if to_read:
+        last_frame = max(to_read)
+        video = VideoProvider(video_path, step=1)
+        try:
+            for frame_idx, _timestamp, frame in video:
+                if cancellation is not None and getattr(cancellation, "is_cancelled_sync", lambda: False)():
+                    logger.info("Edge refine cancelled.")
+                    return items
+                if frame_idx > last_frame:
+                    break
+                if frame_idx not in to_read:
+                    continue
+
+                for track in to_read[frame_idx]:
+                    pipeline = pipelines[track] if track < len(pipelines) else pipelines[0]
+                    roi = pipeline.crop_roi(frame)
+                    if roi is None:
+                        note_text(frame_idx, track, "")
+                    else:
+                        # A copy: the crop would keep its whole frame in memory.
+                        batch.append((frame_idx, track, roi.copy()))
+                if len(batch) >= OCR_BATCH:
+                    read_batch()
+
+                scanned += 1
+                if on_progress and scanned % reporter_log_every == 0:
+                    on_progress(scanned, len(to_read))
+            if batch:
+                read_batch()
+        finally:
+            video.release()
 
     for i, item in enumerate(items):
         s0 = _time_to_frame(item["start"], fps)
@@ -214,5 +238,5 @@ def refine_subtitle_boundaries(
         item["end"] = _frame_to_time(e1 + 1, fps)
 
     snap_abutting_by_track(items, abut_gap_max=abut_gap_max)
-    logger.info("Edge refine done: scanned %d frames for %d cues.", scanned, len(items))
+    logger.info("Edge refine done: read %d of %d frames for %d cues.", scanned, len(needed), len(items))
     return items

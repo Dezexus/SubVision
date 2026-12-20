@@ -3,7 +3,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from subvision.processing.ocr_engine import PaddleWrapper, get_paddle_engine
+from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper, get_paddle_engine
 from subvision.processing.aggregator import SubtitleAggregator, SubtitleItem
 from subvision.processing.edge_refine import refine_subtitle_boundaries
 from subvision.processing.filters import ImagePipeline
@@ -31,9 +31,64 @@ class _Track:
     aggregator: SubtitleAggregator
     last_text: str = ""
     last_conf: float = 0.0
+    # The last inference failed, so what is on screen is unknown.
+    unread: bool = False
     # An empty ROI means "whole frame" only for the first region; extra empty
     # regions are placeholders and must not OCR the whole frame.
     enabled: bool = True
+
+
+@dataclass
+class _Sample:
+    """One sampled frame of a track, waiting for its turn to reach the aggregator."""
+
+    track: _Track
+    frame_idx: int
+    timestamp: float
+    # Region to recognise; None when it is outside the frame.
+    image: Any = None
+    # Unchanged since the previous sample: repeat its text. ``image`` is read only if that failed.
+    repeat: bool = False
+
+
+class _SampleQueue:
+    """Recognises samples in batches and feeds them to the aggregators in frame order."""
+
+    def __init__(self, engine: Any, min_conf: float) -> None:
+        self._engine = engine
+        self._min_conf = min_conf
+        self._samples: list[_Sample] = []
+        self._images = 0
+        # Text per (track, frame) that was really recognised, for boundary refinement to reuse.
+        self.known_texts: dict[tuple[int, int], str] = {}
+
+    def add(self, sample: _Sample) -> None:
+        self._samples.append(sample)
+        self._images += sample.image is not None and not sample.repeat
+        if self._images >= OCR_BATCH:
+            self.flush()
+
+    def flush(self) -> None:
+        samples, self._samples, self._images = self._samples, [], 0
+        images = [s.image for s in samples if s.image is not None and not s.repeat]
+        results = iter(self._engine.predict_batch(images) if images else [])
+        for sample in samples:
+            track = sample.track
+            if sample.image is None:
+                track.last_text, track.last_conf, track.unread = "", 0.0, False
+            elif not sample.repeat:
+                self._read(sample, next(results))
+            elif track.unread:
+                # "No text" would be a guess: read this frame instead of repeating it.
+                self._read(sample, self._engine.predict_batch([sample.image])[0])
+            track.aggregator.add_result(track.last_text, track.last_conf, sample.timestamp)
+
+    def _read(self, sample: _Sample, raw: Any) -> None:
+        track = sample.track
+        track.last_text, track.last_conf = PaddleWrapper.parse_results(raw, self._min_conf)
+        track.unread = raw is None
+        if raw is not None:
+            self.known_texts[(track.index, sample.frame_idx)] = track.last_text
 
 
 def merge_tracks(per_track: list[list[SubtitleItem]]) -> list[SubtitleItem]:
@@ -85,11 +140,13 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
             min_event_frames_mult=float(config.get("min_event_frames_mult", 2.0)),
             step=step,
         )
-        aggregator.on_new_subtitle = lambda item: reporter.subtitle({**item, "id": next(live_ids), "track": index})
+        aggregator.on_new_subtitle = lambda item: reporter.subtitle({**video.timeline.to_real(item), "id": next(live_ids), "track": index})
         enabled = index == 0 or (roi[2] > 0 and roi[3] > 0)
         return _Track(index, ImagePipeline(roi=roi, config=config), aggregator, enabled=enabled)
 
     tracks = [_make_track(i, roi) for i, roi in enumerate(rois)]
+
+    queue = _SampleQueue(ocr_engine, min_conf)
 
     start_time = time.time()
     total_frames = video.total_frames
@@ -105,40 +162,18 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
                 eta_sec = int((total_frames - frame_idx) * (elapsed / frame_idx))
                 reporter.progress(frame_idx, total_frames, f"{eta_sec // 60:02d}:{eta_sec % 60:02d}")
 
-            pending: list[tuple[_Track, Any]] = []
             for track in tracks:
                 if not track.enabled:
                     continue
                 roi_crop = track.pipeline.crop_roi(frame)
                 if roi_crop is None:
-                    track.aggregator.add_result("", 0.0, timestamp)
-                    continue
-
-                motion_skipped = track.pipeline.check_motion(roi_crop)
-                if motion_skipped and track.pipeline.smart_skip:
-                    # The ROI is unchanged: reuse the last observation without
-                    # repeating denoise and OCR. Periodic forced frames are still
-                    # controlled by ImagePipeline.max_continuous_skips.
-                    track.aggregator.add_result(track.last_text, track.last_conf, timestamp)
-                    continue
-
-                final_img = track.pipeline.apply_filters_to_roi(roi_crop)
-                if final_img is None:
-                    track.last_text, track.last_conf = "", 0.0
-                    track.aggregator.add_result("", 0.0, timestamp)
+                    queue.add(_Sample(track, frame_idx, timestamp))
                 else:
-                    pending.append((track, final_img))
-
-            if pending:
-                raw_results = ocr_engine.predict_batch([img for _, img in pending])
-                for (track, _img), raw in zip(pending, raw_results, strict=True):
-                    if raw is None:
-                        # Inference failed, so "no text" is unknown: re-OCR the next
-                        # sample instead of letting smart skip repeat this result.
-                        track.pipeline.last_raw_roi = None
-                    text, conf = PaddleWrapper.parse_results(raw, min_conf)
-                    track.last_text, track.last_conf = text, conf
-                    track.aggregator.add_result(text, conf, timestamp)
+                    # Periodic forced reads are still controlled by ImagePipeline.max_continuous_skips.
+                    unchanged = track.pipeline.check_motion(roi_crop)
+                    # A copy: the crop would keep its whole frame in memory.
+                    queue.add(_Sample(track, frame_idx, timestamp, roi_crop.copy(), repeat=unchanged))
+        queue.flush()
 
         items = merge_tracks([track.aggregator.finalize() for track in tracks])
 
@@ -164,7 +199,9 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
             abut_gap_max=tracks[0].aggregator.abut_gap_max,
             cancellation=cancellation,
             on_progress=_on_refine_progress,
+            known_texts=queue.known_texts,
         )
+        items = [video.timeline.to_real(item) for item in items]
 
         if cancellation.is_cancelled_sync():
             return None

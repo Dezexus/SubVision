@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Video, RotateCcw, Wand2, ScanLine, Droplet, Loader2, Square, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
+import { Video, RotateCcw, Wand2, ScanLine, Droplet, Gauge, Loader2, Square, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
 import { useVideoStore } from '../../../store/videoStore';
 import { useProcessingStore } from '../../../store/processingStore';
 import { allTrackSettings, LINKED_KEYS, settingsForTrack, useBlurStore } from '../../../store/blurStore';
@@ -62,6 +62,11 @@ export const BlurControlPanel = () => {
     if (Object.keys(shared).length) {
       for (let i = 0; i < trackCount; i++) setTrackSettings(i, shared);
     }
+  };
+
+  // One output file, so one quality: keep it equal on every track.
+  const handleQualityChange = (quality: BlurSettings['quality']) => {
+    for (let i = 0; i < trackCount; i++) setTrackSettings(i, { quality });
   };
 
   const pickLinked = (settings: BlurSettings): Partial<BlurSettings> =>
@@ -149,7 +154,9 @@ export const BlurControlPanel = () => {
   };
 
   const handleReset = () => {
+    const quality = blurSettings.quality;
     resetTrack(track);
+    setTrackSettings(track, { quality });
     userPositioned.current.delete(track);
     const position = positionFromRoi(track);
     if (position) setTrackSettings(track, position);
@@ -316,6 +323,42 @@ export const BlurControlPanel = () => {
               onChange={(e) => setBlurSettings({ feather: Number(e.target.value) })}
             />
           </div>
+        </div>
+
+        <div className="bg-bg-panel border border-border-main rounded-xl p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-bold text-txt-main tracking-wide mb-3">
+            <Gauge size={16} className="text-brand-400" aria-hidden /> {t('blur.quality')}
+          </div>
+          <div role="radiogroup" aria-label={t('blur.quality')} className="grid grid-cols-3 gap-1.5 bg-bg-input p-1 rounded-lg border border-border-strong">
+            {([
+              { quality: 'normal' as const, label: t('blur.qualityNormal') },
+              { quality: 'high' as const, label: t('blur.qualityHigh') },
+              { quality: 'max' as const, label: t('blur.qualityMax') },
+            ]).map(({ quality, label: text }) => {
+              const selected = (settingsForTrack(trackState, 0).quality ?? 'normal') === quality;
+              return (
+                <button
+                  key={quality}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => handleQualityChange(quality)}
+                  className={cn(
+                    'text-[11px] py-1.5 font-semibold rounded-md transition-colors',
+                    selected
+                      ? 'bg-brand-500 text-white shadow-sm'
+                      : 'text-txt-subtle hover:text-txt-muted hover:bg-bg-hover',
+                  )}
+                >
+                  {text}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-txt-subtle leading-snug mt-2">{t('blur.qualityHint')}</p>
+          {(metadata?.bit_depth ?? 8) > 8 && (
+            <p className="text-[11px] text-txt-subtle leading-snug mt-2">{t('blur.bitDepthNote', { bits: metadata?.bit_depth ?? 10 })}</p>
+          )}
         </div>
       </div>
       <div className="p-4 border-t border-border-main bg-bg-panel shrink-0">

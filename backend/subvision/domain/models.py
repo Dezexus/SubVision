@@ -20,3 +20,12 @@ class BlurSettings(BaseModel):
     width_multiplier: float = 1.0
     height_multiplier: float = 1.5
     encoder: str = "auto"
+    # Output quality. One value per video: the render reads it from the first track.
+    quality: Literal["normal", "high", "max"] = "normal"
+
+
+class LibraryFile(BaseModel):
+    # Relative to the library folder, with forward slashes.
+    path: str
+    size: int
+    modified: float

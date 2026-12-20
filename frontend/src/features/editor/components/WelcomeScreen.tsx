@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Upload, AlertCircle, Loader2, Video, FileText, Wand2, X } from 'lucide-react';
-import { motion } from 'framer-motion';
 import { cn } from '../../../shared/lib';
 import { UploadCancelledError, useUploadVideo } from '../mutations/useUploadVideo';
 import { formatExtensions, useVideoExtensions } from '../queries/useAllowedExtensionsQuery';
+import { LibraryPicker } from './LibraryPicker';
+import type { LibraryFile } from '../../../types';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { useTranslation } from '../../../i18n';
 
@@ -17,7 +18,7 @@ export const WelcomeScreen = () => {
   const acceptString = `video/*,${exts.join(',')}`;
   const displayExts = formatExtensions(exts);
 
-  const handleFile = async (file: File) => {
+  const handleFile = async (file: File | LibraryFile) => {
     setErrorMsg(null);
     try {
       await execute(file);
@@ -48,16 +49,6 @@ export const WelcomeScreen = () => {
     }
   };
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: { opacity: 1, transition: { staggerChildren: 0.05 } },
-  };
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 10 },
-    visible: { opacity: 1, y: 0, transition: { duration: 0.3, ease: 'easeOut' as const } },
-  };
-
   const dropTitle = isLoading
     ? (progress === 100 ? t('welcome.processing') : t('welcome.uploading', { progress }))
     : t('welcome.dropTitle');
@@ -73,25 +64,22 @@ export const WelcomeScreen = () => {
         <LanguageSwitcher />
       </div>
 
-      <motion.div
-        variants={containerVariants}
-        initial="hidden"
-        animate="visible"
+      <div
         className="z-10 flex flex-col items-center w-full max-w-2xl"
       >
-        <motion.div variants={itemVariants} className="text-center mb-8 space-y-2">
+        <div className="animate-rise-in text-center mb-8 space-y-2">
           <h1 className="text-3xl font-semibold text-txt-main tracking-tight">
             {t('welcome.title')}
           </h1>
           <p className="text-txt-subtle text-sm max-w-md mx-auto">
             {t('welcome.subtitle')}
           </p>
-        </motion.div>
+        </div>
 
-        <motion.div
-          variants={itemVariants}
+        <div
+          style={{ animationDelay: '50ms' }}
           className={cn(
-            'w-full aspect-video rounded-xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 relative overflow-hidden group cursor-pointer',
+            'animate-rise-in w-full aspect-video rounded-xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 relative overflow-hidden group cursor-pointer',
             isDragging
               ? 'border-brand-500 bg-brand-500/5 scale-[1.01]'
               : 'border-border-strong bg-bg-main hover:border-brand-500/50 hover:bg-bg-hover',
@@ -152,9 +140,11 @@ export const WelcomeScreen = () => {
               )}
             </div>
           </label>
-        </motion.div>
+        </div>
 
-        <motion.div variants={itemVariants} className="flex flex-wrap justify-center gap-3 mt-8">
+        <LibraryPicker disabled={isLoading} onPick={(file) => void handleFile(file)} />
+
+        <div style={{ animationDelay: '100ms' }} className="animate-rise-in flex flex-wrap justify-center gap-3 mt-8">
           {[
             { icon: <FileText size={14} />, text: t('welcome.badgeOcr') },
             { icon: <Wand2 size={14} />, text: t('welcome.badgeBlur') },
@@ -165,8 +155,8 @@ export const WelcomeScreen = () => {
               {badge.text}
             </div>
           ))}
-        </motion.div>
-      </motion.div>
+        </div>
+      </div>
     </div>
   );
 };
