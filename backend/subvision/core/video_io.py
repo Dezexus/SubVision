@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from typing import Iterator, Optional, Tuple, Dict, Any, NamedTuple
 
 from subvision.core.config import settings
+from subvision.core.timeline import get_timeline
 from subvision.core.filters import denoise_frame
 
 logger = logging.getLogger(__name__)
@@ -43,8 +44,17 @@ def get_video_metadata(video_path: str) -> Dict[str, Any]:
             fps = float(stream.average_rate) if stream.average_rate else 25.0
             total_frames = stream.frames
             if total_frames <= 0:
-                total_frames = int(float(stream.duration * stream.time_base) * fps)
-            return {"width": stream.codec_context.width, "height": stream.codec_context.height, "fps": fps, "total_frames": total_frames}
+                # Matroska and WebM store no frame count, and often no stream duration.
+                total_frames = get_timeline(video_path).frame_count
+            pixel_format = stream.codec_context.format
+            bit_depth = max((c.bits for c in pixel_format.components), default=8) if pixel_format else 8
+            return {
+                "width": stream.codec_context.width,
+                "height": stream.codec_context.height,
+                "fps": fps,
+                "total_frames": total_frames,
+                "bit_depth": bit_depth,
+            }
     except Exception as e:
         raise RuntimeError(f"Metadata extraction failed: {e}")
 
@@ -61,89 +71,46 @@ def _correct_sar(frame: np.ndarray, src_width: int, src_height: int, dar: float)
 
 
 @functools.lru_cache(maxsize=32)
-def _extract_frame_cached(video_path: str, mtime: float, frame_index: int, dar: Optional[float] = None) -> Optional[Tuple[np.ndarray, int]]:
-    """Extract a specific frame using sequential decoding with cache keyed by mtime."""
+def _extract_frame_cached(video_path: str, mtime: float, frame_index: float, dar: Optional[float] = None) -> Optional[Tuple[np.ndarray, int]]:
+    """Extract the frame shown at ``frame_index / fps``, counted from the first video frame."""
     try:
         with av.open(video_path) as container:
             stream = container.streams.video[0]
             fps = float(stream.average_rate) if stream.average_rate else 25.0
-            target_timestamp = int((frame_index / fps) / stream.time_base)
-            container.seek(target_timestamp, stream=stream, backward=True)
+            base = float(stream.time_base)
+            origin = (stream.start_time or 0) * base
+            target = frame_index / fps
+            container.seek(int((target + origin) / base), stream=stream, backward=True)
 
-            first = True
-            current_idx = 0
+            # The last frame that starts by the target; half a frame absorbs timestamp rounding.
+            chosen = None
+            time = -1 / fps
             for frame in container.decode(stream):
-                if first:
-                    if frame.pts is not None:
-                        current_idx = int(round((frame.pts * float(stream.time_base)) * fps))
-                    else:
-                        current_idx = 0
-                    first = False
+                time = frame.pts * base - origin if frame.pts is not None else time + 1 / fps
+                if chosen is not None and time > target + 0.5 / fps:
+                    break
+                chosen = frame
+            if chosen is None:
+                return None
 
-                if current_idx >= frame_index:
-                    img = frame.to_ndarray(format="bgr24")
-                    h, w = img.shape[:2]
-                    if dar is None:
-                        dar = get_video_dar(video_path)
-                    if dar is not None and abs(dar - (w / h)) > 1e-3:
-                        img = _correct_sar(img, w, h, dar)
-                        return img, int(round(h * dar))
-                    return img, w
-                current_idx += 1
-    except Exception:
-        pass
+            img = chosen.to_ndarray(format="bgr24")
+            h, w = img.shape[:2]
+            if dar is None:
+                dar = get_video_dar(video_path)
+            if dar is not None and abs(dar - (w / h)) > 1e-3:
+                return _correct_sar(img, w, h, dar), int(round(h * dar))
+            return img, w
+    except Exception as e:
+        logger.warning("Frame %s of %s could not be read: %s", frame_index, video_path, e)
     return None
 
 
-def extract_frame_cv2(video_path: str, frame_index: int, dar: Optional[float] = None) -> Optional[Tuple[np.ndarray, int]]:
+def extract_frame_cv2(video_path: str, frame_index: float, dar: Optional[float] = None) -> Optional[Tuple[np.ndarray, int]]:
     """Extract frame resolving file modification time to prevent stale cache entries."""
     if not video_path or not os.path.exists(video_path):
         return None
     mtime = os.path.getmtime(video_path)
     return _extract_frame_cached(video_path, mtime, frame_index, dar)
-
-
-def iter_frames_range(
-    video_path: str,
-    start_f: int,
-    end_f: int,
-    *,
-    use_hwaccel: bool = False,
-    correct_sar: bool = True,
-) -> Iterator[Tuple[int, np.ndarray]]:
-    """Yield frames of [start_f, end_f) in one sequential pass (seek once).
-
-    Random per-frame seeks via extract_frame_cv2 are substantially slower for
-    contiguous ranges, and yielding keeps only one full frame in memory.
-    """
-    if end_f <= start_f or not video_path or not os.path.exists(video_path):
-        return
-
-    dar = get_video_dar(video_path) if correct_sar else None
-    with _open_video_container(video_path, use_hwaccel=use_hwaccel) as container:
-        stream = container.streams.video[0]
-        stream.thread_type = "AUTO"
-        fps = float(stream.average_rate) if stream.average_rate else 25.0
-        if start_f > 0 and stream.time_base is not None:
-            container.seek(int((start_f / fps) / stream.time_base), stream=stream, backward=True)
-
-        current_idx: Optional[int] = None
-        for frame in container.decode(stream):
-            if current_idx is None:
-                if frame.pts is not None and stream.time_base is not None:
-                    current_idx = int(round((frame.pts * float(stream.time_base)) * fps))
-                else:
-                    current_idx = max(0, start_f - 2)
-
-            if current_idx >= end_f:
-                break
-            if current_idx >= start_f:
-                img = frame.to_ndarray(format="bgr24")
-                h, w = img.shape[:2]
-                if dar is not None and abs(dar - (w / h)) > 1e-3:
-                    img = _correct_sar(img, w, h, dar)
-                yield current_idx, img
-            current_idx += 1
 
 
 @contextmanager

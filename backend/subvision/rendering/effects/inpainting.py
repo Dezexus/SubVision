@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+from subvision.core.timeline import get_timeline
 from subvision.core.video_io import extract_frame_cv2, get_video_dar
 from subvision.rendering.geometry import calculate_text_roi
 
@@ -425,6 +426,7 @@ class InpaintEffect:
 
         self.frame_inpaint_map.clear()
         pad = max(2, int(self.font_size_px * 0.2))
+        timeline = get_timeline(video_path)
 
         for sub in subtitles:
             text = sub.get("text", "").strip()
@@ -444,7 +446,7 @@ class InpaintEffect:
             dar = get_video_dar(video_path)
             sample_masks: List[np.ndarray] = []
             for idx in sample_idxs:
-                extracted = extract_frame_cv2(video_path, idx, dar=dar)
+                extracted = extract_frame_cv2(video_path, timeline.frame_to_time(idx) * fps, dar=dar)
                 if extracted is None:
                     continue
                 # Only the five sparse samples are decoded and retained, rather

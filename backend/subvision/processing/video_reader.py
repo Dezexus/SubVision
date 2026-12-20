@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from typing import Any
 import logging
 
+from subvision.core.timeline import get_timeline
 from subvision.core.video_io import get_video_metadata, iter_frames
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,8 @@ class VideoProvider:
         self.height = meta["height"]
         self.fps = meta["fps"]
         self.total_frames = meta["total_frames"]
+
+        self.timeline = get_timeline(video_path)
 
         self._generator = iter_frames(video_path=self.video_path, step=self.step, fps=self.fps, total=self.total_frames, width=self.width, height=self.height, use_hwaccel=self.use_hwaccel)
 

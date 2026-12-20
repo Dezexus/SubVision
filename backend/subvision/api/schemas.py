@@ -12,6 +12,8 @@ class VideoMetadata(BaseModel):
     fps: float
     duration: float
     display_aspect_ratio: float = 1.0
+    # Above 8, a render loses precision: the output is always 8-bit.
+    bit_depth: int = 8
 
 
 class PreviewConfig(BaseModel):

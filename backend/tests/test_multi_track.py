@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from subvision.core.timeline import Timeline
 from subvision.domain.models import BlurSettings
 from subvision.processing.edge_refine import snap_abutting_by_track
 from subvision.processing.pipeline import merge_tracks, resolve_rois
@@ -39,6 +40,8 @@ def test_ocr_pipeline_writes_each_region_to_its_track(monkeypatch):
     from subvision.processing.pipeline import run_ocr_pipeline
 
     class FakeVideo:
+        timeline = Timeline(10.0)
+
         def __init__(self, _path, step=1):
             self.width, self.height, self.fps = 100, 100, 10.0
             self.total_frames = 10

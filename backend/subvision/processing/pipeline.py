@@ -85,7 +85,7 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
             min_event_frames_mult=float(config.get("min_event_frames_mult", 2.0)),
             step=step,
         )
-        aggregator.on_new_subtitle = lambda item: reporter.subtitle({**item, "id": next(live_ids), "track": index})
+        aggregator.on_new_subtitle = lambda item: reporter.subtitle({**video.timeline.to_real(item), "id": next(live_ids), "track": index})
         enabled = index == 0 or (roi[2] > 0 and roi[3] > 0)
         return _Track(index, ImagePipeline(roi=roi, config=config), aggregator, enabled=enabled)
 
@@ -165,6 +165,7 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
             cancellation=cancellation,
             on_progress=_on_refine_progress,
         )
+        items = [video.timeline.to_real(item) for item in items]
 
         if cancellation.is_cancelled_sync():
             return None

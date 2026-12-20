@@ -11,6 +11,8 @@ export interface VideoMetadata {
   fps: number;
   duration: number;
   display_aspect_ratio: number;
+  /** Bits per color channel; missing in projects saved before it was reported. */
+  bit_depth?: number;
 }
 
 export interface PresetConfig {
@@ -69,6 +71,8 @@ export interface BlurSettings {
   width_multiplier: number;
   height_multiplier?: number;
   encoder: string;
+  /** Output quality, the same for every track; missing means normal. */
+  quality?: 'normal' | 'high' | 'max';
 }
 
 export interface RenderConfig {

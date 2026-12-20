@@ -13,6 +13,7 @@ const placeholderBlurSettings: BlurSettings = {
   width_multiplier: 1.0,
   height_multiplier: 1.5,
   encoder: 'auto',
+  quality: 'normal',
 };
 
 export interface BlurState {

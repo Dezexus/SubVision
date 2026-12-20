@@ -81,7 +81,7 @@ export const ResultsPanel = () => {
     const link = document.createElement('a');
     link.href = downloadLink;
     const stem = exportStem(metadata.original_filename, metadata.filename);
-    const ext = metadata.filename.match(/\.[^.]+$/)?.[0] || '.mp4';
+    const ext = renderedVideoUrl.match(/\.[a-z0-9]+$/i)?.[0] || '.mp4';
     link.download = exportWithSuffix(stem, `_blurred${ext}`);
     document.body.appendChild(link);
     link.click();

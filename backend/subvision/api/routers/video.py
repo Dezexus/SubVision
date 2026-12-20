@@ -102,7 +102,7 @@ async def complete_upload(req: UploadCompleteRequest, request: Request) -> Video
     duration = meta["total_frames"] / fps if fps > 0 else 0
 
     return VideoMetadata(
-        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=info.corrected_width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar
+        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=info.corrected_width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar, bit_depth=meta["bit_depth"]
     )
 
 
@@ -138,7 +138,7 @@ def _download_media_type(filename: str) -> str:
         return "application/json"
     if ext in (".srt", ".vtt"):
         return "text/plain; charset=utf-8"
-    return "video/mp4"
+    return {".mkv": "video/x-matroska", ".webm": "video/webm", ".mov": "video/quicktime", ".avi": "video/x-msvideo"}.get(ext, "video/mp4")
 
 
 @router.get("/download/{filename}")

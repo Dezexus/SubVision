@@ -11,8 +11,14 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-_NVENC_OPTIONS = {"preset": "p6", "tune": "hq", "cq": "23"}
-_X264_OPTIONS = {"preset": "veryfast", "crf": "21"}
+_NVENC_OPTIONS = {"preset": "p6", "tune": "hq"}
+_X264_OPTIONS = {"preset": "veryfast"}
+# Constant quality per level: lower is better and larger.
+_NVENC_CQ = {"normal": "23", "high": "19", "max": "16"}
+_X264_CRF = {"normal": "21", "high": "18", "max": "15"}
+
+# Fine enough to keep the timestamps of any source container.
+_TIME_BASE = Fraction(1, 90000)
 
 
 @functools.lru_cache(maxsize=1)
@@ -70,58 +76,79 @@ class AsyncVideoWriter:
     Encoding runs in-thread to avoid PyAV cross-thread deadlocks and RAM spikes
     from buffering full-resolution frames. When PyAV lacks NVENC but the system
     ffmpeg has it, frames are piped to an ffmpeg subprocess instead.
+
+    With ``variable_rate`` every frame keeps the time given to ``write``;
+    otherwise frames are spaced evenly at ``fps``.
     """
 
-    def __init__(self, path: str, fps: float, size: Tuple[int, int], encoder: str = "auto"):
+    _pipe = None
+
+    def __init__(
+        self,
+        path: str,
+        fps: float,
+        size: Tuple[int, int],
+        encoder: str = "auto",
+        quality: str = "normal",
+        variable_rate: bool = False,
+    ):
         self.path = path
         self.size = size
         self._closed = False
         self._proc: Optional[subprocess.Popen] = None
         self._stderr = None
+        self._variable_rate = variable_rate
         backend, selected_encoder = _resolve_encoder(encoder)
         safe_fps = Fraction(fps).limit_denominator(100000)
 
         if backend == "ffmpeg":
-            self._open_ffmpeg(safe_fps, selected_encoder)
+            self._open_ffmpeg(safe_fps, selected_encoder, quality)
         else:
             self.container = av.open(path, "w")
             self.stream = self.container.add_stream(selected_encoder, rate=safe_fps)
             self.stream.width = size[0]
             self.stream.height = size[1]
             self.stream.pix_fmt = "yuv420p"
-            self.stream.options = _NVENC_OPTIONS if selected_encoder == "h264_nvenc" else _X264_OPTIONS
+            if selected_encoder == "h264_nvenc":
+                self.stream.options = {**_NVENC_OPTIONS, "cq": _NVENC_CQ[quality]}
+            else:
+                self.stream.options = {**_X264_OPTIONS, "crf": _X264_CRF[quality]}
+            if variable_rate:
+                self.stream.codec_context.time_base = _TIME_BASE
 
-        logger.info("VideoWriter ready: %s (%s) %dx%d @ %s", selected_encoder, backend, size[0], size[1], safe_fps)
+        logger.info(
+            "VideoWriter ready: %s (%s, %s quality) %dx%d @ %s%s",
+            selected_encoder,
+            backend,
+            quality,
+            size[0],
+            size[1],
+            safe_fps,
+            " average, variable" if variable_rate else "",
+        )
 
-    def _open_ffmpeg(self, fps: Fraction, encoder: str) -> None:
+    def _open_ffmpeg(self, fps: Fraction, encoder: str, quality: str) -> None:
         width, height = self.size
-        cmd: List[str] = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgr24",
-            "-s",
-            f"{width}x{height}",
-            "-r",
-            f"{fps.numerator}/{fps.denominator}",
-            "-i",
-            "pipe:0",
-            "-c:v",
-            encoder,
-            "-pix_fmt",
-            "yuv420p",
-        ]
-        for key, value in _NVENC_OPTIONS.items():
+        cmd: List[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+        if self._variable_rate:
+            # Raw video carries no timestamps; NUT does.
+            cmd.extend(["-f", "nut", "-i", "pipe:0", "-vsync", "passthrough", "-enc_time_base", "-1"])
+        else:
+            cmd.extend(["-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}"])
+            cmd.extend(["-r", f"{fps.numerator}/{fps.denominator}", "-i", "pipe:0"])
+        cmd.extend(["-c:v", encoder, "-pix_fmt", "yuv420p"])
+        for key, value in {**_NVENC_OPTIONS, "cq": _NVENC_CQ[quality]}.items():
             cmd.extend([f"-{key}", value])
         cmd.append(self.path)
         # stderr goes to a file so a chatty ffmpeg can never block on a full pipe.
         self._stderr = tempfile.TemporaryFile()
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._stderr)
+        if self._variable_rate:
+            self._pipe = av.open(self._proc.stdin, "w", format="nut")
+            stream = self._pipe.add_stream("rawvideo", rate=fps)
+            stream.width, stream.height, stream.pix_fmt = width, height, "bgr24"
+            stream.codec_context.time_base = _TIME_BASE
+            self._pipe_stream = stream
 
     def _ffmpeg_error(self, prefix: str) -> RuntimeError:
         details = ""
@@ -130,19 +157,29 @@ class AsyncVideoWriter:
             details = self._stderr.read().decode("utf-8", errors="replace").strip()[-2000:]
         return RuntimeError(f"{prefix}: {details}" if details else prefix)
 
-    def write(self, frame: np.ndarray):
-        """Encode and mux a single BGR frame."""
+    def _timed_frame(self, frame: np.ndarray, time: float) -> av.VideoFrame:
+        av_frame = av.VideoFrame.from_ndarray(frame, format="bgr24")
+        if self._variable_rate:
+            av_frame.pts = round(time * _TIME_BASE.denominator)
+            av_frame.time_base = _TIME_BASE
+        return av_frame
+
+    def write(self, frame: np.ndarray, time: float = 0.0):
+        """Encode and mux a single BGR frame shown at ``time`` seconds (variable rate only)."""
         if self._closed:
             raise RuntimeError("Writer is closed")
         if self._proc is not None:
             try:
-                self._proc.stdin.write(np.ascontiguousarray(frame).tobytes())
-            except (BrokenPipeError, OSError) as e:
+                if self._pipe is not None:
+                    for packet in self._pipe_stream.encode(self._timed_frame(frame, time)):
+                        self._pipe.mux(packet)
+                else:
+                    self._proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+            except OSError as e:
                 self._proc.wait()
                 raise self._ffmpeg_error(f"ffmpeg encoder exited with code {self._proc.returncode}") from e
             return
-        av_frame = av.VideoFrame.from_ndarray(frame, format="bgr24")
-        for packet in self.stream.encode(av_frame):
+        for packet in self.stream.encode(self._timed_frame(frame, time)):
             self.container.mux(packet)
 
     def close(self):
@@ -153,8 +190,10 @@ class AsyncVideoWriter:
         if self._proc is not None:
             try:
                 try:
+                    if self._pipe is not None:
+                        self._pipe.close()
                     self._proc.stdin.close()
-                except (BrokenPipeError, OSError):
+                except OSError:
                     pass
                 self._proc.wait()
                 if self._proc.returncode != 0:

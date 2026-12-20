@@ -13,6 +13,7 @@ from subvision.rendering.video_writer import AsyncVideoWriter
 from subvision.rendering.transcoder import FFmpegTranscoder
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.gpu_utils import release_paddle_gpu_memory
+from subvision.core.timeline import Timeline, get_timeline
 from subvision.core.video_io import get_video_dar, get_video_metadata, iter_frames
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ def _process_frames_sync(
     height: int,
     effects: List[Effect],
     writer: AsyncVideoWriter,
+    timeline: Timeline,
     reporter: Reporter,
     cancellation: CancellationToken,
 ) -> int:
@@ -48,7 +50,7 @@ def _process_frames_sync(
         for effect in effects:
             frame = effect.apply(frame, f_idx)
 
-        writer.write(frame)
+        writer.write(frame, timeline.frame_to_time(f_idx))
         frame_idx += 1
 
         progress_total = max(total_frames, frame_idx)
@@ -83,6 +85,9 @@ async def render_blur_pipeline(
     filename = task_config.filename
     safe_filename = os.path.basename(filename)
     ext = os.path.splitext(safe_filename)[1] or ".mp4"
+    if ext.lower() == ".webm":
+        # WebM does not allow H.264, which the writer produces.
+        ext = ".mkv"
     stem = export_stem(task_config.original_filename, safe_filename)
     output_filename = export_with_suffix(stem, f"_blurred{ext}")
 
@@ -108,6 +113,7 @@ async def render_blur_pipeline(
             raise TaskCancelledError("User cancelled before processing")
 
         meta = await asyncio.to_thread(get_video_metadata, local_video_path)
+        timeline = await asyncio.to_thread(get_timeline, local_video_path)
         dar = await asyncio.to_thread(get_video_dar, local_video_path)
         width = meta["width"]
         height = meta["height"]
@@ -119,7 +125,7 @@ async def render_blur_pipeline(
         effects: List[Effect] = [effect for effect, _ in track_effects]
         for effect, track_subtitles in track_effects:
             await effect.prepare(
-                subtitles=track_subtitles,
+                subtitles=[timeline.to_nominal(sub) for sub in track_subtitles],
                 width=width,
                 height=height,
                 fps=fps,
@@ -128,7 +134,12 @@ async def render_blur_pipeline(
             )
 
         writer = AsyncVideoWriter(
-            temp_render_path, fps, (width, height), task_config.blur_settings.encoder
+            temp_render_path,
+            fps,
+            (width, height),
+            task_config.blur_settings.encoder,
+            quality=task_config.blur_settings.quality,
+            variable_rate=timeline.is_vfr,
         )
 
         try:
@@ -141,6 +152,7 @@ async def render_blur_pipeline(
                 height,
                 effects,
                 writer,
+                timeline,
                 reporter,
                 cancellation,
             )
@@ -160,7 +172,7 @@ async def render_blur_pipeline(
             original_video=local_video_path,
             output_path=final_output_path,
             dar=dar,
-            encoder=task_config.blur_settings.encoder,
+            video_offset=timeline.start_offset,
             cancel=cancellation,
         )
 

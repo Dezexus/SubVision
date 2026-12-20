@@ -56,36 +56,38 @@ class FFmpegTranscoder:
             raise RuntimeError(message)
 
     @staticmethod
-    async def transcode_with_audio(temp_video: str, original_video: str, output_path: str, dar: Optional[float] = None, encoder: str = "auto", cancel: Optional[CancellationToken] = None) -> str:
-        """Muxes the generated video with the original audio without re-encoding the video stream."""
+    async def transcode_with_audio(
+        temp_video: str,
+        original_video: str,
+        output_path: str,
+        dar: Optional[float] = None,
+        video_offset: float = 0.0,
+        cancel: Optional[CancellationToken] = None,
+    ) -> str:
+        """Mux the rendered video with every audio track, the metadata and the chapters of the original.
+
+        Nothing is re-encoded. Audio the output container cannot hold is
+        converted to AAC. ``video_offset`` restores a late video start, so the
+        sound keeps its original sync.
+        """
         logger.info("Muxing video with original audio...")
 
-        cmd = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            temp_video,
-            "-i",
-            original_video,
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0?",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-        ]
+        def command(audio_codec: List[str]) -> List[str]:
+            cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+            if video_offset > 0:
+                cmd.extend(["-itsoffset", f"{video_offset:.6f}"])
+            cmd.extend(["-i", temp_video, "-i", original_video])
+            cmd.extend(["-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"])
+            cmd.extend(["-c:v", "copy", *audio_codec])
+            if dar is not None:
+                cmd.extend(["-aspect", f"{dar:.6f}"])
+            return [*cmd, output_path]
 
-        if dar is not None:
-            cmd.extend(["-aspect", f"{dar:.6f}"])
-
-        cmd.append(output_path)
-
-        await FFmpegTranscoder.run_cmd(cmd, cancel=cancel)
+        try:
+            await FFmpegTranscoder.run_cmd(command(["-c:a", "copy"]), cancel=cancel)
+        except RuntimeError as e:
+            logger.warning("Audio could not be copied as is, converting to AAC: %s", e)
+            await FFmpegTranscoder.run_cmd(command(["-c:a", "aac", "-b:a", "256k"]), cancel=cancel)
 
         if os.path.exists(temp_video):
             os.remove(temp_video)
