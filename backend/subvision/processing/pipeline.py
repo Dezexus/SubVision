@@ -91,6 +91,9 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
 
     tracks = [_make_track(i, roi) for i, roi in enumerate(rois)]
 
+    # Text per (track, frame) that was really recognised, for boundary refinement to reuse.
+    known_texts: dict[tuple[int, int], str] = {}
+
     start_time = time.time()
     total_frames = video.total_frames
 
@@ -137,6 +140,8 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
                         # sample instead of letting smart skip repeat this result.
                         track.pipeline.last_raw_roi = None
                     text, conf = PaddleWrapper.parse_results(raw, min_conf)
+                    if raw is not None:
+                        known_texts[(track.index, frame_idx)] = text
                     track.last_text, track.last_conf = text, conf
                     track.aggregator.add_result(text, conf, timestamp)
 
@@ -164,6 +169,7 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
             abut_gap_max=tracks[0].aggregator.abut_gap_max,
             cancellation=cancellation,
             on_progress=_on_refine_progress,
+            known_texts=known_texts,
         )
         items = [video.timeline.to_real(item) for item in items]
 

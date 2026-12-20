@@ -20,7 +20,6 @@
 ```env
 PADDLE_GPU_MEMORY_FRACTION=0.35
 SHM_SIZE=2gb
-USE_NVDEC=true
 MAX_UPLOAD_SIZE=4294967296
 CUDA_ARCH_BIN=7.5
 ```
@@ -84,7 +83,6 @@ ruff format subvision tests
 | `LOG_LEVEL` | `INFO` | Уровень логов |
 | `MAX_UPLOAD_SIZE` | 4 GB | Лимит размера файла |
 | `PADDLE_GPU_MEMORY_FRACTION` | `0.35` | Доля VRAM для Paddle |
-| `USE_NVDEC` | `true` | Hardware decode через CUDA (fallback CPU) |
 | `SHM_SIZE` | `2gb` | Shared memory worker-контейнера |
 | `CUDA_ARCH_BIN` | `7.5` | Архитектура GPU при сборке OpenCV |
 

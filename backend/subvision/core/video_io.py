@@ -4,10 +4,8 @@ import os
 import av
 import cv2
 import numpy as np
-from contextlib import contextmanager
 from typing import Iterator, Optional, Tuple, Dict, Any, NamedTuple
 
-from subvision.core.config import settings
 from subvision.core.timeline import get_timeline
 from subvision.core.filters import denoise_frame
 
@@ -113,25 +111,9 @@ def extract_frame_cv2(video_path: str, frame_index: float, dar: Optional[float] 
     return _extract_frame_cached(video_path, mtime, frame_index, dar)
 
 
-@contextmanager
-def _open_video_container(video_path: str, use_hwaccel: bool = True) -> Iterator[av.container.InputContainer]:
-    """Open a video container, optionally with CUDA NVDEC hardware decoding."""
-    hwaccel_options = {"hwaccel": "cuda", "hwaccel_device": "0"}
-    if use_hwaccel and settings.use_nvdec:
-        try:
-            with av.open(video_path, options=hwaccel_options) as container:
-                yield container
-                return
-        except Exception as e:
-            logger.debug("NVDEC open failed, falling back to software decode: %s", e)
-
-    with av.open(video_path) as container:
-        yield container
-
-
-def iter_frames(video_path: str, step: int = 1, fps: float = 25.0, total: int = 0, width: int = 0, height: int = 0, use_hwaccel: bool = True):
+def iter_frames(video_path: str, step: int = 1, fps: float = 25.0) -> Iterator[Tuple[int, float, np.ndarray]]:
     """Yield video frames sequentially using PyAV."""
-    with _open_video_container(video_path, use_hwaccel=use_hwaccel) as container:
+    with av.open(video_path) as container:
         stream = container.streams.video[0]
         stream.thread_type = "AUTO"
         frame_idx = 0

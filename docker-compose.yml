@@ -30,7 +30,6 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - FILE_RETENTION_DAYS=${FILE_RETENTION_DAYS:-7}
-      - USE_NVDEC=${USE_NVDEC:-true}
 
   worker:
     build:
@@ -56,7 +55,6 @@ services:
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
       - REDIS_URL=redis://redis:6379/0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - USE_NVDEC=${USE_NVDEC:-true}
       - PADDLE_GPU_MEMORY_FRACTION=${PADDLE_GPU_MEMORY_FRACTION:-0.35}
     deploy:
       resources:

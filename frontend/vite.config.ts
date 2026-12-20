@@ -24,7 +24,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          vendor: ['react', 'react-dom', 'framer-motion', 'zustand', 'axios', 'react-image-crop']
+          vendor: ['react', 'react-dom', 'zustand', 'axios', 'react-image-crop']
         }
       }
     }

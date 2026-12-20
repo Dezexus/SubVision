@@ -19,7 +19,6 @@ class Settings(BaseSettings):
     blur_cache_size: int = 30
 
     paddle_gpu_memory_fraction: float = 0.35
-    use_nvdec: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -23,8 +23,6 @@ def _process_frames_sync(
     local_video_path: str,
     total_frames: int,
     fps: float,
-    width: int,
-    height: int,
     effects: List[Effect],
     writer: AsyncVideoWriter,
     timeline: Timeline,
@@ -37,12 +35,7 @@ def _process_frames_sync(
 
     for f_idx, _, frame in iter_frames(
         local_video_path,
-        step=1,
         fps=fps,
-        total=total_frames,
-        width=width,
-        height=height,
-        use_hwaccel=True,
     ):
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("User cancelled during frame writing")
@@ -148,8 +141,6 @@ async def render_blur_pipeline(
                 local_video_path,
                 total_frames,
                 fps,
-                width,
-                height,
                 effects,
                 writer,
                 timeline,
