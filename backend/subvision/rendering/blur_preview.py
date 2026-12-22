@@ -10,7 +10,7 @@ from subvision.rendering.effects.inpainting import (
     generate_text_mask,
     tight_box_from_mask,
 )
-from subvision.rendering.geometry import calculate_text_roi, compute_feather_inner_roi
+from subvision.rendering.geometry import calculate_text_roi
 
 
 def generate_blur_preview(
@@ -31,11 +31,18 @@ def generate_blur_preview(
 
     for text, settings in cues:
         if text.strip():
-            frame = _apply_cue(frame, text.strip(), settings, width, height)
+            frame = _apply_cue(frame, frame_index, text.strip(), settings, width, height)
     return frame
 
 
-def _apply_cue(frame: np.ndarray, cue_text: str, settings: Dict[str, Any], width: int, height: int) -> np.ndarray:
+def _apply_cue(
+    frame: np.ndarray,
+    frame_index: int,
+    cue_text: str,
+    settings: Dict[str, Any],
+    width: int,
+    height: int,
+) -> np.ndarray:
     mode = settings.get("mode", "hybrid")
     font_size_px = int(settings.get("font_size", 21))
     pad = max(2, int(font_size_px * 0.2))
@@ -58,10 +65,9 @@ def _apply_cue(frame: np.ndarray, cue_text: str, settings: Dict[str, Any], width
             mask=work_mask,
             apply_residual_blur=True,
             blur_settings=settings,
+            grain_seed=frame_index,
         )
     else:
-        feather = int(settings.get("feather", 30))
-        inner_roi = compute_feather_inner_roi(text_roi, feather)
-        frame = apply_blur_to_frame(frame, text_roi, settings, 1.0, inner_roi)
+        frame = apply_blur_to_frame(frame, text_roi, settings)
 
     return frame

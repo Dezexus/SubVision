@@ -8,7 +8,7 @@ from subvision.domain.models import BlurSettings
 def test_blur_settings_defaults():
     settings = BlurSettings()
     assert settings.mode == "hybrid"
-    assert settings.sigma == 5
+    assert settings.sigma == 15
 
 
 def test_process_config_requires_filename():

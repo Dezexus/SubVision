@@ -91,6 +91,33 @@ export function calculateTextRect(
   return { x: finalX, y: finalY, w: finalW, h: finalH };
 }
 
+/** Mirrors backend effect_reach: how far the effect spreads beyond the zone. */
+export function effectReach(settings: Pick<BlurSettings, 'mode' | 'feather' | 'font_size'>): { x: number; y: number } {
+  if (settings.mode === 'blur') return { x: settings.feather, y: settings.feather };
+  return {
+    x: Math.max(12, Math.floor(settings.font_size * 0.5)),
+    y: Math.max(20, Math.floor(settings.font_size * 1.4)),
+  };
+}
+
+/** The part of the frame the effect may change around a zone. */
+export function effectRect(
+  rect: TextRect,
+  frameWidth: number,
+  frameHeight: number,
+  settings: Pick<BlurSettings, 'mode' | 'feather' | 'font_size'>,
+): TextRect {
+  const reach = effectReach(settings);
+  const x = Math.max(0, rect.x - reach.x);
+  const y = Math.max(0, rect.y - reach.y);
+  return {
+    x,
+    y,
+    w: Math.min(frameWidth, rect.x + rect.w + reach.x) - x,
+    h: Math.min(frameHeight, rect.y + rect.h + reach.y) - y,
+  };
+}
+
 /** Inverse of `calculateTextRect`: settings that put the zone of `text` exactly at `rect`. */
 export function settingsFromRect(
   text: string,

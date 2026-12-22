@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { estimateTextWidth, calculateTextRect, settingsFromRect } from './textGeometry';
+import { estimateTextWidth, calculateTextRect, effectRect, settingsFromRect } from './textGeometry';
 
 describe('estimateTextWidth', () => {
   it('returns 0 for empty text', () => {
@@ -87,5 +87,24 @@ describe('settingsFromRect', () => {
       const result = calculateTextRect(text, 1280, 720, { ...settings, ...next });
       for (const key of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(result[key] - rect[key])).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe('effectRect', () => {
+  const rect = { x: 100, y: 500, w: 300, h: 50 };
+
+  it('grows by the edge softness in blur mode', () => {
+    expect(effectRect(rect, 1920, 1080, { mode: 'blur', feather: 40, font_size: 30 }))
+      .toEqual({ x: 60, y: 460, w: 380, h: 130 });
+  });
+
+  it('grows by the text height in hybrid mode, whatever the softness', () => {
+    expect(effectRect(rect, 1920, 1080, { mode: 'hybrid', feather: 40, font_size: 30 }))
+      .toEqual({ x: 85, y: 458, w: 330, h: 134 });
+  });
+
+  it('stays inside the frame', () => {
+    expect(effectRect(rect, 410, 560, { mode: 'blur', feather: 200, font_size: 30 }))
+      .toEqual({ x: 0, y: 300, w: 410, h: 260 });
   });
 });

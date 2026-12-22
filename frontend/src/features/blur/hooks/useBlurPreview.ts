@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import { api } from '../../../shared/api';
-import { calculateTextRect } from '../../../shared/lib/textGeometry';
 import { trackOf } from '../../../shared/lib';
 import { settingsForTrack, type TrackSettingsSource } from '../../../store/blurStore';
 import type { VideoMetadata, BlurSettings, SubtitleItem } from '../../../types';
@@ -14,57 +13,10 @@ interface PreviewCue {
   settings: BlurSettings;
 }
 
-/** Box blur is cheap enough to preview in the browser. */
-const generateLocalPreview = async (
-  filename: string,
-  frameIndex: number,
-  cues: PreviewCue[],
-  signal: AbortSignal
-): Promise<string> => {
-  const frameUrl = await api.getFrameBlob(filename, frameIndex, signal);
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = img.width;
-      canvas.height = img.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return reject('No 2d context');
-
-      ctx.drawImage(img, 0, 0);
-
-      for (const { text, settings } of cues) {
-        if (!text || settings.sigma <= 0) continue;
-        const rect = calculateTextRect(text, img.width, img.height, settings);
-        if (rect.w > 0 && rect.h > 0) {
-          ctx.save();
-          ctx.filter = `blur(${settings.sigma}px)`;
-          ctx.drawImage(canvas, rect.x, rect.y, rect.w, rect.h, rect.x, rect.y, rect.w, rect.h);
-          ctx.restore();
-        }
-      }
-
-      URL.revokeObjectURL(frameUrl);
-      canvas.toBlob(
-        (blob) => (blob ? resolve(URL.createObjectURL(blob)) : reject('Canvas encode failed')),
-        'image/jpeg',
-        0.85,
-      );
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(frameUrl);
-      reject('Image load failed');
-    };
-    img.src = frameUrl;
-  });
-};
-
+/** Preview of the current frame. The server draws it with the code of the render, so both look the same. */
 export const useBlurPreview = (
   metadata: VideoMetadata | null,
   trackState: TrackSettingsSource,
-  /** Settings of the selected track, used when no cue is on screen. */
-  fallbackSettings: BlurSettings,
   subtitles: SubtitleItem[],
   currentFrameIndex: number,
   setBlurPreviewUrl: (url: string | null) => void
@@ -84,7 +36,6 @@ export const useBlurPreview = (
     ),
     [subtitles, time, trackState],
   );
-  const fallbackKey = JSON.stringify(fallbackSettings);
 
   useEffect(() => {
     blurCache.forEach(url => URL.revokeObjectURL(url));
@@ -104,8 +55,7 @@ export const useBlurPreview = (
     }
 
     const cues: PreviewCue[] = JSON.parse(cuesKey);
-    const fallback: BlurSettings = JSON.parse(fallbackKey);
-    const cacheKey = `${metadata.filename}_${currentFrameIndex}_${cuesKey}_${cues.length ? '' : fallbackKey}`;
+    const cacheKey = `${metadata.filename}_${currentFrameIndex}_${cuesKey}`;
 
     if (blurCache.has(cacheKey)) {
       const url = blurCache.get(cacheKey)!;
@@ -125,19 +75,11 @@ export const useBlurPreview = (
       abortControllerRef.current = abortController;
 
       try {
-        const allLocal = cues.length > 0
-          ? cues.every((c) => c.settings.mode === 'blur')
-          : fallback.mode === 'blur';
-        let url: string;
-        if (allLocal) {
-          url = await generateLocalPreview(metadata.filename, currentFrameIndex, cues, abortController.signal);
-        } else {
-          url = await api.getBlurPreview({
-            filename: metadata.filename,
-            frame_index: currentFrameIndex,
-            cues: cues.map((c) => ({ text: c.text, blur_settings: c.settings })),
-          }, abortController.signal);
-        }
+        const url = await api.getBlurPreview({
+          filename: metadata.filename,
+          frame_index: currentFrameIndex,
+          cues: cues.map((c) => ({ text: c.text, blur_settings: c.settings })),
+        }, abortController.signal);
 
         if (isActive) {
           if (blurCache.size >= MAX_BLUR_CACHE) {
@@ -174,7 +116,7 @@ export const useBlurPreview = (
         abortControllerRef.current.abort();
       }
     };
-  }, [currentFrameIndex, metadata, cuesKey, fallbackKey, setBlurPreviewUrl]);
+  }, [currentFrameIndex, metadata, cuesKey, setBlurPreviewUrl]);
 
   return { isPreviewUpdating };
 };

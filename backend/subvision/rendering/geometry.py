@@ -72,15 +72,30 @@ def calculate_text_roi(text: str, width: int, height: int, settings: Dict[str, A
     return final_x, final_y, final_w, final_h
 
 
-def calculate_blur_roi(text: str, width: int, height: int, settings: Dict[str, Any]) -> Tuple[int, int, int, int]:
-    """Blur region equals text ROI (green frame). Feather is applied inward via mask, not padding."""
-    return calculate_text_roi(text, width, height, settings)
+def effect_reach(settings: Dict[str, Any]) -> Tuple[int, int]:
+    """How far (x, y) an effect spreads beyond the text ROI. The frontend mirrors this to outline it."""
+    if settings.get("mode", "hybrid") == "blur":
+        feather = max(0, int(settings.get("feather", 30)))
+        return feather, feather
+    return hybrid_reach(int(settings.get("font_size", 21)))
 
 
-def compute_feather_inner_roi(roi: Tuple[int, int, int, int], feather: int) -> Tuple[int, int, int, int]:
-    """Inset rectangle for inward feather gradient, staying inside the green frame."""
+def hybrid_reach(font_size_px: int) -> Tuple[int, int]:
+    """Margin where hybrid samples the background and dissolves its seam."""
+    return max(12, int(font_size_px * 0.5)), max(20, int(font_size_px * 1.4))
+
+
+def expand_roi(
+    roi: Tuple[int, int, int, int],
+    pad_x: int,
+    pad_y: int,
+    frame_w: int,
+    frame_h: int,
+) -> Tuple[Tuple[int, int, int, int], Tuple[int, int]]:
+    """ROI grown by the pads within the frame, and the offset of the original ROI inside it."""
     bx, by, bw, bh = roi
-    if bw <= 0 or bh <= 0 or feather < 1:
-        return roi
-    inset = feather // 2
-    return bx + inset, by + inset, max(1, bw - 2 * inset), max(1, bh - 2 * inset)
+    x0 = max(0, bx - pad_x)
+    y0 = max(0, by - pad_y)
+    x1 = min(frame_w, bx + bw + pad_x)
+    y1 = min(frame_h, by + bh + pad_y)
+    return (x0, y0, x1 - x0, y1 - y0), (bx - x0, by - y0)

@@ -7,16 +7,34 @@ Clean TELEA fill is best-effort; band-limited blur is the reliability floor.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
 from subvision.core.timeline import get_timeline
-from subvision.core.video_io import extract_frame_cv2, get_video_dar
-from subvision.rendering.geometry import calculate_text_roi
+from subvision.core.video_io import extract_frame_cv2
+from subvision.rendering.geometry import calculate_text_roi, expand_roi, hybrid_reach
 
 logger = logging.getLogger(__name__)
+
+# TELEA runs on a reduced copy: its cost grows with the area, and the band blur
+# on top removes any detail the reduction loses.
+_FILL_SCALE = 4
+
+# Noise below this many 8-bit levels is not visible, and above the limit it is texture, not grain.
+_GRAIN_MIN = 0.7
+_GRAIN_MAX = 8.0
+
+# A pixel that differs less than this from the frame without the cue is background.
+_SAME_LEVEL = 10
+# The scene counts as unchanged if at most this part of the area around the zone differs.
+_MOVED_LIMIT = 0.2
+# Less text than this left after the comparison: the other frame shows the same text.
+_MIN_TEXT_COVERAGE = 0.15
+# Clean frames are looked for this far from a cue: past fades and timing errors, within the scene.
+_CLEAN_GAP_SEC = 0.15
+_CLEAN_SEARCH_SEC = 1.0
 
 
 def _odd_kernel_size(size: int, max_dim: int) -> int:
@@ -37,12 +55,35 @@ def _text_band_mask(h: int, w: int, font_size_px: int, hint_mask: Optional[np.nd
     return band
 
 
-def generate_text_mask(frame: np.ndarray, roi: Tuple[int, int, int, int], font_size_px: int) -> np.ndarray:
+def _background_mask(frame: np.ndarray, clean: np.ndarray, roi: Tuple[int, int, int, int], font_size_px: int) -> Optional[np.ndarray]:
+    """Pixels of the ROI that look the same without the cue, or None if the scene has changed."""
+    if clean.shape != frame.shape:
+        return None
+    (x, y, w, h), (ox, oy) = expand_roi(roi, 0, hybrid_reach(font_size_px)[1], frame.shape[1], frame.shape[0])
+    # Averaging first keeps grain and compression noise from counting as a change.
+    now, then = (cv2.blur(image[y : y + h, x : x + w], (3, 3)) for image in (frame, clean))
+    changed = cv2.absdiff(now, then).max(axis=2) > _SAME_LEVEL
+    around = np.ones((h, w), dtype=bool)
+    around[oy : oy + roi[3], ox : ox + roi[2]] = False
+    if not around.any() or changed[around].mean() > _MOVED_LIMIT:
+        return None
+    return ~changed[oy : oy + roi[3], ox : ox + roi[2]]
+
+
+def generate_text_mask(
+    frame: np.ndarray,
+    roi: Tuple[int, int, int, int],
+    font_size_px: int,
+    clean_frames: Sequence[np.ndarray] = (),
+) -> np.ndarray:
     """Binary mask for subtitle glyphs + outline inside ROI.
 
     Core of the original hybrid method (gradient + fixed thresh), plus tophat /
     blackhat so white fills and dark drop-shadows are both covered. Strong dilate
     closes the outline halo.
+
+    ``clean_frames`` are frames without the cue. Where the scene is the same as in
+    all usable ones, details of the background are left out of the mask.
     """
     bx, by, bw, bh = roi
     if bw <= 0 or bh <= 0:
@@ -64,17 +105,27 @@ def generate_text_mask(frame: np.ndarray, roi: Tuple[int, int, int, int], font_s
 
     text_mask = cv2.bitwise_or(grad_mask, cv2.bitwise_or(dark, bright))
 
-    fill_ksize = _odd_kernel_size(max(5, int(font_size_px * 0.5)), min(bw, bh))
+    backgrounds = [_background_mask(frame, clean, roi, font_size_px) for clean in clean_frames]
+    usable = [background for background in backgrounds if background is not None]
+    if usable:
+        text_only = np.where(np.logical_and.reduce(usable), 0, text_mask).astype(np.uint8)
+        refined = _close_glyphs(text_only, font_size_px)
+        if _mask_coverage(refined) >= _MIN_TEXT_COVERAGE:
+            return refined
+    return _close_glyphs(text_mask, font_size_px)
+
+
+def _close_glyphs(strokes: np.ndarray, font_size_px: int) -> np.ndarray:
+    """Fill the glyphs between their strokes and cover the halo around them."""
+    smaller_side = min(strokes.shape[:2])
+    fill_ksize = _odd_kernel_size(max(5, int(font_size_px * 0.5)), smaller_side)
     fill_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (fill_ksize, fill_ksize))
-    text_mask = cv2.morphologyEx(text_mask, cv2.MORPH_CLOSE, fill_kernel)
+    closed = cv2.morphologyEx(strokes, cv2.MORPH_CLOSE, fill_kernel)
 
     # Strong dilate so dark drop-shadow / outline around white glyphs is covered.
-    dilate_ksize = _odd_kernel_size(max(5, int(font_size_px * 0.4)), min(bw, bh))
+    dilate_ksize = _odd_kernel_size(max(5, int(font_size_px * 0.4)), smaller_side)
     dilate_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate_ksize, dilate_ksize))
-    text_mask = cv2.dilate(
-        text_mask, dilate_kernel, iterations=1, borderType=cv2.BORDER_CONSTANT, borderValue=0
-    )
-    return text_mask
+    return cv2.dilate(closed, dilate_kernel, iterations=1, borderType=cv2.BORDER_CONSTANT, borderValue=0)
 
 
 def tight_box_from_mask(
@@ -169,6 +220,7 @@ def _soft_roi_window(h: int, w: int, feather_y: int, feather_x: int) -> np.ndarr
     bottom = np.clip((h - 1 - y) / fy, 0.0, 1.0)
     left = np.clip(x / fx, 0.0, 1.0)
     right = np.clip((w - 1 - x) / fx, 0.0, 1.0)
+
     # Smoothstep for gentler corners.
     def _smooth(t: np.ndarray) -> np.ndarray:
         return t * t * (3.0 - 2.0 * t)
@@ -176,22 +228,6 @@ def _soft_roi_window(h: int, w: int, feather_y: int, feather_x: int) -> np.ndarr
     vy = _smooth(np.minimum(top, bottom))
     vx = _smooth(np.minimum(left, right))
     return vy[:, None] * vx[None, :]
-
-
-def _expand_roi_clamped(
-    roi: Tuple[int, int, int, int],
-    pad_x: int,
-    pad_y: int,
-    frame_w: int,
-    frame_h: int,
-) -> Tuple[Tuple[int, int, int, int], Tuple[int, int]]:
-    """Expand ROI for blend margin; returns (expanded_roi, (ox, oy) of original inside it)."""
-    bx, by, bw, bh = roi
-    x0 = max(0, bx - pad_x)
-    y0 = max(0, by - pad_y)
-    x1 = min(frame_w, bx + bw + pad_x)
-    y1 = min(frame_h, by + bh + pad_y)
-    return (x0, y0, x1 - x0, y1 - y0), (bx - x0, by - y0)
 
 
 def _band_blur_alpha(
@@ -247,9 +283,8 @@ def _hybrid_work_area(
 
     fh, fw = frame_shape[:2]
     # Expand so blur samples hair/bg above & below the green UI box; seam dissolves outside it.
-    pad_y = max(20, int(font_size_px * 1.4))
-    pad_x = max(12, int(font_size_px * 0.5))
-    work_roi, (ox, oy) = _expand_roi_clamped(roi, pad_x, pad_y, fw, fh)
+    pad_x, pad_y = hybrid_reach(font_size_px)
+    work_roi, (ox, oy) = expand_roi(roi, pad_x, pad_y, fw, fh)
     wx, wy, ww, wh = work_roi
     if ww <= 0 or wh <= 0:
         return None
@@ -314,6 +349,47 @@ def hybrid_blend_alpha(
     return work_roi, alpha
 
 
+def _telea_fill(crop: np.ndarray, mask: np.ndarray, radius: int) -> np.ndarray:
+    """Background under the mask, reconstructed by TELEA on a reduced copy."""
+    h, w = mask.shape[:2]
+    size = (max(1, w // _FILL_SCALE), max(1, h // _FILL_SCALE))
+    small = cv2.resize(crop, size, interpolation=cv2.INTER_AREA)
+    # Any text in a reduced pixel masks it whole, so that no text color leaks into the fill.
+    small_mask = (cv2.resize((mask > 0).astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
+    filled = cv2.inpaint(small, small_mask, max(2, radius // _FILL_SCALE), cv2.INPAINT_TELEA)
+    return cv2.resize(filled, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def _grain_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> float:
+    """Standard deviation of the grain right above and below the area, in 8-bit levels."""
+    x, y, w, h = area
+    block = 8
+    levels: List[np.ndarray] = []
+    for y0, y1 in ((max(0, y - 4 * block), y), (y + h, min(frame.shape[0], y + h + 4 * block))):
+        rows, columns = (y1 - y0) // block, w // block
+        if rows <= 0 or columns <= 0:
+            continue
+        gray = cv2.cvtColor(frame[y0:y1, x : x + w], cv2.COLOR_BGR2GRAY)
+        # Immerkaer's operator: ignores gradients, answers unit noise with a deviation of 6.
+        noise = cv2.filter2D(gray, cv2.CV_32F, np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)) / 6.0
+        blocks = noise[: rows * block, : columns * block].reshape(rows, block, columns, block)
+        levels.append(np.sqrt((blocks**2).mean(axis=(1, 3))).ravel())
+    if not levels:
+        return 0.0
+    # The calmest blocks hold only grain; the others hold edges and texture too.
+    return min(_GRAIN_MAX, float(np.percentile(np.concatenate(levels), 25)))
+
+
+def _add_grain(crop: np.ndarray, alpha: np.ndarray, level: float, seed: int) -> np.ndarray:
+    """Give the replaced pixels the grain of their surroundings, so the zone does not look frozen."""
+    if level < _GRAIN_MIN:
+        return crop
+    noise = np.random.default_rng(seed).standard_normal(alpha.shape, dtype=np.float32)
+    # The original grain survives in proportion to 1 - alpha; add what is missing in variance.
+    noise *= level * np.sqrt(1.0 - (1.0 - alpha) ** 2)
+    return np.clip(np.rint(crop + noise[..., None]), 0, 255).astype(np.uint8)
+
+
 def _apply_hybrid_inpaint(
     frame: np.ndarray,
     roi: Tuple[int, int, int, int],
@@ -322,8 +398,9 @@ def _apply_hybrid_inpaint(
     *,
     apply_residual_blur: bool = True,
     blur_settings: Optional[Dict[str, Any]] = None,
+    grain_seed: int = 0,
 ) -> np.ndarray:
-    """Inpaint glyphs then always apply soft band blur with expanded feather margin."""
+    """Inpaint glyphs, always apply soft band blur with expanded feather margin, then restore grain."""
     if mask is None:
         mask = generate_text_mask(frame, roi, font_size_px)
     area = _hybrid_work_area(frame.shape, roi, font_size_px, mask)
@@ -332,47 +409,30 @@ def _apply_hybrid_inpaint(
     (wx, wy, ww, wh), work_mask, pad_x, pad_y = area
 
     crop = frame[wy : wy + wh, wx : wx + ww].copy()
+    kept = np.ones((wh, ww), dtype=np.float32)
 
     # Layer A: TELEA when we have any usable stroke mask.
     if _mask_coverage(work_mask) > 0.0:
-        pre_dilate_k = _odd_kernel_size(max(3, int(font_size_px * 0.2)), min(ww, wh))
-        dilate_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (pre_dilate_k, pre_dilate_k))
-        dilated_bg = cv2.dilate(crop, dilate_kernel, borderType=cv2.BORDER_REPLICATE)
-        prepared = np.where(work_mask[..., None] > 0, dilated_bg, crop)
-
-        use_full_res = (ww * wh) <= (640 * 160)
-        inpaint_radius = max(3, int(font_size_px * 0.4))
-
-        if use_full_res:
-            inpainted = cv2.inpaint(prepared, work_mask, inpaint_radius, cv2.INPAINT_TELEA)
-        else:
-            scale = 0.5
-            small_w = max(1, int(ww * scale))
-            small_h = max(1, int(wh * scale))
-            small_roi = cv2.resize(prepared, (small_w, small_h), interpolation=cv2.INTER_LINEAR)
-            small_mask = cv2.resize(work_mask, (small_w, small_h), interpolation=cv2.INTER_NEAREST)
-            small_r = max(2, int(inpaint_radius * scale))
-            small_inpainted = cv2.inpaint(small_roi, small_mask, small_r, cv2.INPAINT_TELEA)
-            inpainted = cv2.resize(small_inpainted, (ww, wh), interpolation=cv2.INTER_LINEAR)
-
-        soft_3 = _hybrid_glyph_alpha(work_mask, font_size_px, pad_x, pad_y)[..., None]
+        inpainted = _telea_fill(crop, work_mask, max(3, int(font_size_px * 0.4)))
+        glyph_alpha = _hybrid_glyph_alpha(work_mask, font_size_px, pad_x, pad_y)
+        kept *= 1.0 - glyph_alpha
+        soft_3 = glyph_alpha[..., None]
         crop = np.clip(
             inpainted.astype(np.float32) * soft_3 + crop.astype(np.float32) * (1.0 - soft_3),
             0,
             255,
         ).astype(np.uint8)
-        frame[wy : wy + wh, wx : wx + ww] = crop
 
     # Layer B: soft band / glyph residual blur — Gaussian on expanded crop (reflect borders).
     if apply_residual_blur:
         settings = blur_settings or {}
         band_alpha = _hybrid_band_alpha(work_mask, font_size_px, pad_x, pad_y)
         if float(band_alpha.max()) > 0.02:
-            sigma = max(10, int(settings.get("sigma", 5)), int(font_size_px * 0.55))
-            # Write blur from current frame crop (includes inpaint).
-            crop = frame[wy : wy + wh, wx : wx + ww]
-            frame[wy : wy + wh, wx : wx + ww] = _gaussian_blur_blend(crop, band_alpha, sigma)
+            sigma = max(10, int(settings.get("sigma", 15)), int(font_size_px * 0.55))
+            crop = _gaussian_blur_blend(crop, band_alpha, sigma)
+            kept *= 1.0 - band_alpha
 
+    frame[wy : wy + wh, wx : wx + ww] = _add_grain(crop, 1.0 - kept, _grain_level(frame, (wx, wy, ww, wh)), grain_seed)
     return frame
 
 
@@ -385,19 +445,41 @@ def cue_mask_samples(start_f: int, end_f: int) -> List[int]:
     return sorted({start_f + int(round(i * (span - 1) / max(n_samples - 1, 1))) for i in range(n_samples)})
 
 
+def clean_frame_indexes(start_f: int, end_f: int, fps: float, total_frames: int, busy: np.ndarray) -> List[int]:
+    """The nearest frame before and after a cue where its track shows no cue."""
+    gap = max(1, round(_CLEAN_GAP_SEC * fps))
+    reach = max(gap, round(_CLEAN_SEARCH_SEC * fps))
+    found = []
+    for candidates in (
+        range(start_f - gap, start_f - reach - 1, -1),
+        range(end_f - 1 + gap, end_f + reach),
+    ):
+        index = next((i for i in candidates if 0 <= i < total_frames and not busy[i]), None)
+        if index is not None:
+            found.append(index)
+    return found
+
+
 def cue_text_mask(
     sample_masks: List[np.ndarray],
     roi: Tuple[int, int, int, int],
     pad: int,
+    refined_masks: Optional[List[np.ndarray]] = None,
 ) -> Tuple[Tuple[int, int, int, int], np.ndarray]:
     """Stabilised text mask of a cue and the ROI tightened to it.
 
     An empty mask keeps the geometric ROI, so the cue still gets the band.
+    ``refined_masks`` are the masks to use inside that ROI. They never narrow it: a word
+    that was on screen before the cue is missing from them and still needs the band.
     """
     stable = median_masks(sample_masks)
     if stable is not None and _mask_coverage(stable) > 0.0:
         work_roi, work_mask = tight_box_from_mask(stable, roi, pad, keep_height=True)
         if work_roi[2] > 0 and work_roi[3] > 0:
+            refined = median_masks(refined_masks or [])
+            if refined is not None and _mask_coverage(refined) > 0.0:
+                x, y = work_roi[0] - roi[0], work_roi[1] - roi[1]
+                work_mask = refined[y : y + work_roi[3], x : x + work_roi[2]].copy()
             return work_roi, work_mask
     return roi, np.zeros((roi[3], roi[2]), dtype=np.uint8)
 
@@ -428,6 +510,16 @@ class InpaintEffect:
         pad = max(2, int(self.font_size_px * 0.2))
         timeline = get_timeline(video_path)
 
+        def read_frame(index: int) -> Optional[np.ndarray]:
+            # The shape of the stored frame turns off aspect correction: rendering uses stored pixels.
+            extracted = extract_frame_cv2(video_path, timeline.frame_to_time(index) * fps, dar=width / height)
+            return extracted[0] if extracted else None
+
+        busy = np.zeros(max(total_frames, 1), dtype=bool)
+        for sub in subtitles:
+            if sub.get("text", "").strip():
+                busy[max(0, int(sub["start"] * fps) - 1) : max(0, int(sub["end"] * fps) + 1)] = True
+
         for sub in subtitles:
             text = sub.get("text", "").strip()
             if not text:
@@ -441,19 +533,20 @@ class InpaintEffect:
             if end_f <= start_f:
                 continue
 
-            sample_idxs = cue_mask_samples(start_f, end_f)
-
-            dar = get_video_dar(video_path)
+            clean_idxs = clean_frame_indexes(start_f, end_f, fps, total_frames, busy)
+            clean_frames = [frame for frame in map(read_frame, clean_idxs) if frame is not None]
             sample_masks: List[np.ndarray] = []
-            for idx in sample_idxs:
-                extracted = extract_frame_cv2(video_path, timeline.frame_to_time(idx) * fps, dar=dar)
-                if extracted is None:
+            refined_masks: List[np.ndarray] = []
+            # Only the sparse samples are decoded, rather than every frame of the cue.
+            for idx in cue_mask_samples(start_f, end_f):
+                frame = read_frame(idx)
+                if frame is None:
                     continue
-                # Only the five sparse samples are decoded and retained, rather
-                # than every frame between the cue's first and last sample.
-                sample_masks.append(generate_text_mask(extracted[0], roi, self.font_size_px))
+                sample_masks.append(generate_text_mask(frame, roi, self.font_size_px))
+                if clean_frames:
+                    refined_masks.append(generate_text_mask(frame, roi, self.font_size_px, clean_frames))
 
-            work_roi, work_mask = cue_text_mask(sample_masks, roi, pad)
+            work_roi, work_mask = cue_text_mask(sample_masks, roi, pad, refined_masks)
 
             for f_idx in range(start_f, end_f):
                 if f_idx not in self.frame_inpaint_map:
@@ -479,6 +572,7 @@ class InpaintEffect:
                 mask=mask,
                 apply_residual_blur=True,
                 blur_settings=self.blur_settings,
+                grain_seed=frame_index,
             )
         return frame
 

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from test_render_output import VFR, _frame_times, _render
 
+from subvision.domain.models import BlurSettings
 from subvision.rendering.deep_color import _BT601, _BT709, _BT2020, DeepFrame, _hdr_sei, _with_sei, apply_effect, iter_deep_frames
 from subvision.rendering.geometry import calculate_text_roi
 
@@ -128,7 +129,9 @@ async def test_ten_bit_render_keeps_depth_outside_the_zone(tmp_path):
     x, y, w, h = calculate_text_roi("Hello there", 320, 180, {"y": 120, "font_size": 30})
     zone = [d[y : y + h, x : x + w].mean() for d in luma]
     assert zone[1] > 5 * zone[0]
-    assert max(luma[0].mean(), luma[1][: y - 2].mean()) < 4
+    # The blur fades out over the feather above the zone.
+    reach = BlurSettings().feather
+    assert max(luma[0].mean(), luma[1][: y - reach - 2].mean()) < 4
 
 
 @needs_ffmpeg

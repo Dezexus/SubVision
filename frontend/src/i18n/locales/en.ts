@@ -81,7 +81,7 @@ export const en = {
     updating: 'Updating the preview',
     zoneTitle: 'The zone is on the frame',
     zonesTitle: 'The zones are on the frame',
-    zoneHint: 'Drag it to move, pull a corner to resize. Its width follows the length of each subtitle.',
+    zoneHint: 'Drag it to move, pull a corner to resize. Its width follows the length of each subtitle. The dotted line shows how far the effect reaches.',
     method: 'Method',
     modeBlur: 'Blur',
     modeBlurHint: 'The text turns into a soft spot. Predictable on any background.',

@@ -3,13 +3,14 @@ import pytest
 import cv2
 
 from subvision.rendering.geometry import (
-    calculate_blur_roi,
     calculate_text_roi,
-    compute_feather_inner_roi,
+    effect_reach,
 )
-from subvision.rendering.effects.blur import _get_cached_mask, apply_blur_to_frame
+from subvision.rendering.effects.blur import apply_blur_to_frame
 from subvision.rendering.effects.inpainting import (
     _apply_hybrid_inpaint,
+    clean_frame_indexes,
+    cue_text_mask,
     generate_text_mask,
     tight_box_from_mask,
 )
@@ -25,51 +26,31 @@ SETTINGS = {
 }
 
 
-@pytest.mark.parametrize("text", ["Hello world", "Preview Text Size", "Длинный текст субтитров"])
-def test_blur_roi_equals_text_roi(text):
-    width, height = 1920, 1080
-    text_roi = calculate_text_roi(text, width, height, SETTINGS)
-    blur_roi = calculate_blur_roi(text, width, height, SETTINGS)
-    assert blur_roi == text_roi
-
-
-def test_feather_inner_roi_stays_inside_text_roi():
-    text_roi = (100, 800, 400, 60)
-    inner = compute_feather_inner_roi(text_roi, feather=40)
-    bx, by, bw, bh = text_roi
-    ix, iy, iw, ih = inner
-    assert ix >= bx
-    assert iy >= by
-    assert ix + iw <= bx + bw
-    assert iy + ih <= by + bh
-
-
-def test_feather_mask_within_roi_bounds():
-    bw, bh = 200, 50
-    feather = 20
-    inset = feather // 2
-    mask = _get_cached_mask(bw, bh, feather, inset, inset, bw - 2 * inset, bh - 2 * inset)
-    assert mask.shape == (bh, bw)
-    assert mask.min() >= 0.0
-    assert mask.max() <= 1.0 + 1e-5
-
-
-def test_apply_blur_does_not_modify_outside_text_roi():
-    width, height = 640, 360
-    text = "Sample subtitle"
-    text_roi = calculate_text_roi(text, width, height, SETTINGS)
-    bx, by, bw, bh = text_roi
-    assert bw > 0 and bh > 0
-
-    frame = np.random.randint(0, 256, (height, width, 3), dtype=np.uint8)
+def test_blur_covers_the_whole_zone_and_fades_only_outside_it():
+    x, y, w, h = roi = (200, 150, 240, 50)
+    frame = np.random.default_rng(0).integers(0, 256, (360, 640, 3), dtype=np.uint8)
     original = frame.copy()
-    inner = compute_feather_inner_roi(text_roi, SETTINGS["feather"])
+    k = 2 * SETTINGS["sigma"] + 1
+    blurred = original
+    for _ in range(3):
+        blurred = cv2.boxFilter(blurred, -1, (k, k))
 
-    result = apply_blur_to_frame(frame, text_roi, SETTINGS, 1.0, inner)
+    result = apply_blur_to_frame(frame, roi, SETTINGS)
 
-    outside_mask = np.ones((height, width), dtype=bool)
-    outside_mask[by : by + bh, bx : bx + bw] = False
-    assert np.array_equal(result[outside_mask], original[outside_mask])
+    # Down to the border rows, where an inward fade used to leave letters sharp.
+    assert np.abs(result[y : y + h, x : x + w].astype(int) - blurred[y : y + h, x : x + w]).max() <= 1
+    reach, _ = effect_reach({**SETTINGS, "mode": "blur"})
+    outside = np.ones(frame.shape[:2], dtype=bool)
+    outside[y - reach : y + h + reach, x - reach : x + w + reach] = False
+    assert np.array_equal(result[outside], original[outside])
+
+
+def test_blur_of_a_zone_at_the_frame_edge():
+    frame = np.random.default_rng(0).integers(0, 256, (100, 200, 3), dtype=np.uint8)
+    original = frame.copy()
+    result = apply_blur_to_frame(frame, (0, 60, 200, 40), SETTINGS)
+    assert result.shape == original.shape
+    assert result[60:].std() < original[60:].std() / 3
 
 
 def test_generate_text_mask_matches_roi_size():
@@ -141,7 +122,7 @@ def test_generate_text_mask_covers_white_text_with_dark_outline():
     assert mask.shape == (bh, bw)
     assert cv2.countNonZero(mask) > 200
     # Outline pixels near the dark stroke should be marked after dilate.
-    outline_strip = mask[8:16, 80:bw - 80]
+    outline_strip = mask[8:16, 80 : bw - 80]
     assert cv2.countNonZero(outline_strip) > 0
 
 
@@ -257,3 +238,105 @@ def test_aligned_zone_keeps_its_edge_as_line_length_changes(align, edge):
     edges = [(r[0], r[0] + r[2]) for r in (short, long)]
     assert edges[0][edge] == edges[1][edge] == (260 if align == "left" else 1660)
     assert long[2] > short[2]
+
+
+ROI = (60, 80, 400, 50)
+
+
+def _scene(seed: int = 3) -> np.ndarray:
+    """A still background with detail inside and around the zone."""
+    frame = np.full((220, 520, 3), 90, dtype=np.uint8)
+    for x in np.random.default_rng(seed).integers(0, 520, 25):
+        cv2.line(frame, (int(x), 0), (int(x), 219), (150, 140, 60), 2)
+    return frame
+
+
+def _with_text(frame: np.ndarray, text: str = "Hello") -> np.ndarray:
+    frame = frame.copy()
+    cv2.putText(frame, text, (80, 115), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 6, cv2.LINE_AA)
+    cv2.putText(frame, text, (80, 115), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
+    return frame
+
+
+def _text_pixels(text: str = "Hello") -> np.ndarray:
+    x, y, w, h = ROI
+    return cv2.absdiff(_with_text(_scene(), text), _scene()).max(axis=2)[y : y + h, x : x + w] > 40
+
+
+def test_clean_frame_keeps_background_details_out_of_the_mask():
+    frame = _with_text(_scene())
+    plain = generate_text_mask(frame, ROI, 30)
+    refined = generate_text_mask(frame, ROI, 30, [_scene()])
+    assert (refined > 0)[_text_pixels()].all()
+    assert (refined > 0).mean() < 0.6 * (plain > 0).mean()
+
+
+@pytest.mark.parametrize("clean", [_scene(seed=9), _with_text(_scene()), np.zeros((100, 100, 3), np.uint8)], ids=["moved", "same text", "other size"])
+def test_unusable_clean_frame_is_ignored(clean):
+    frame = _with_text(_scene())
+    assert np.array_equal(generate_text_mask(frame, ROI, 30, [clean]), generate_text_mask(frame, ROI, 30))
+
+
+def test_refined_mask_does_not_narrow_the_zone():
+    # "Hello" was on screen before the cue, so the comparison takes it for background.
+    frame = _with_text(_scene(), "Hello big world")
+    plain = generate_text_mask(frame, ROI, 30)
+    refined = generate_text_mask(frame, ROI, 30, [_with_text(_scene())])
+    assert not np.array_equal(plain, refined)
+    assert cue_text_mask([plain], ROI, 6, [refined])[0] == cue_text_mask([plain], ROI, 6)[0]
+
+
+def test_clean_frames_avoid_cues_and_the_ends_of_the_video():
+    busy = np.zeros(100, dtype=bool)
+    busy[30:40] = busy[50:60] = True
+    # 0.15 s at 20 fps is 3 frames, the search stops after 20.
+    assert clean_frame_indexes(30, 40, 20.0, 100, busy) == [27, 42]
+    busy[40:80] = True
+    assert clean_frame_indexes(30, 40, 20.0, 100, busy) == [27]
+    assert clean_frame_indexes(0, 40, 20.0, 40, busy) == []
+
+
+@pytest.mark.parametrize("deviation", [0, 4])
+def test_hybrid_restores_the_grain_of_the_surroundings(deviation):
+    noise = np.random.default_rng(1).normal(0, deviation, (300, 700, 1)) if deviation else 0
+    clean = np.clip(np.full((300, 700, 3), 110) + noise, 0, 255).astype(np.uint8)
+    roi = (100, 120, 500, 50)
+    empty = np.zeros((50, 500), dtype=np.uint8)
+    result = _apply_hybrid_inpaint(clean.copy(), roi, 30, mask=empty, blur_settings=SETTINGS)
+    again = _apply_hybrid_inpaint(clean.copy(), roi, 30, mask=empty, blur_settings=SETTINGS)
+    assert result[135:155, 150:550].std() == pytest.approx(deviation, abs=0.8)
+    assert np.array_equal(result, again)
+
+
+@pytest.mark.parametrize("font_size", [20, 30, 60])
+def test_hybrid_leaves_no_trace_of_the_text(font_size):
+    height = int(font_size * 1.7)
+    roi = (100, 150, 500, height)
+    frame = np.full((400, 700, 3), 110, dtype=np.uint8)
+    scale, baseline = font_size / 30, 150 + int(font_size * 1.2)
+    cv2.putText(frame, "Subtitle", (120, baseline), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 6, cv2.LINE_AA)
+    cv2.putText(frame, "Subtitle", (120, baseline), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 2, cv2.LINE_AA)
+    result = _apply_hybrid_inpaint(frame, roi, font_size, blur_settings=SETTINGS)
+    assert np.abs(result.astype(int) - 110).max() <= 2
+
+
+def test_inpaint_effect_compares_a_cue_with_the_frames_around_it(monkeypatch):
+    from subvision.core.timeline import Timeline
+    from subvision.rendering.effects import inpainting
+
+    read = []
+
+    def extract(_path, index, dar=None):
+        read.append(round(index))
+        return (_with_text(_scene()) if 20 <= round(index) < 60 else _scene()), 520
+
+    monkeypatch.setattr(inpainting, "extract_frame_cv2", extract)
+    monkeypatch.setattr(inpainting, "get_timeline", lambda _path: Timeline(20.0))
+    effect = inpainting.InpaintEffect({**SETTINGS, "y": 130, "x_offset": -140})
+    effect.prepare([{"text": "Hello", "start": 1.0, "end": 3.0}], 520, 220, 20.0, 100, "v.mp4")
+
+    assert min(read) == 16 and max(read) == 63
+    ((_, mask),) = effect.frame_inpaint_map[40]
+    assert 0.15 < (mask > 0).mean() < 0.9
+    result = effect.apply(_with_text(_scene()), 40)
+    assert np.array_equal(result, effect.apply(_with_text(_scene()), 40))

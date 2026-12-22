@@ -46,7 +46,7 @@ export const BlurControlPanel = () => {
   const settings = settingsForTrack(trackState, track);
 
   const { data: defaultBlurSettings } = useDefaultBlurSettingsQuery();
-  const { isPreviewUpdating } = useBlurPreview(metadata, trackState, settings, subtitles, currentFrameIndex, setBlurPreviewUrl);
+  const { isPreviewUpdating } = useBlurPreview(metadata, trackState, subtitles, currentFrameIndex, setBlurPreviewUrl);
   const { execute: startBlurRender } = useStartBlurRender();
 
   const videoHeight = metadata?.height || 1080;

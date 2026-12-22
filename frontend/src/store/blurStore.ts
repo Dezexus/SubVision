@@ -8,7 +8,7 @@ const placeholderBlurSettings: BlurSettings = {
   x_offset: 0,
   align: 'center',
   font_size: 30,
-  sigma: 5,
+  sigma: 15,
   feather: 40,
   width_multiplier: 1.0,
   height_multiplier: 1.5,

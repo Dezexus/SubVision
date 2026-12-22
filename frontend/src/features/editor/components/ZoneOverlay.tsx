@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useVideoStore } from '../../../store/videoStore';
 import { useProcessingStore } from '../../../store/processingStore';
 import { settingsForTrack, useBlurStore } from '../../../store/blurStore';
-import { calculateTextRect, PLACEHOLDER_TEXT, settingsFromRect, type TextRect } from '../../../shared/lib/textGeometry';
+import { calculateTextRect, effectRect, PLACEHOLDER_TEXT, settingsFromRect, type TextRect } from '../../../shared/lib/textGeometry';
 import { cn, countTracks, trackColor, trackOf } from '../../../shared/lib';
 import { useTranslation } from '../../../i18n';
 import { useTrackLabel } from '../../../hooks/useTrackLabel';
@@ -35,6 +35,27 @@ function dragRect(from: TextRect, handle: Handle, dx: number, dy: number, frameW
   if (handle.includes('n')) top = clamp(top + dy, 0, bottom - MIN_SIZE);
   if (handle.includes('s')) bottom = clamp(bottom + dy, top + MIN_SIZE, frameH);
   return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/** The rectangle as CSS, in percent of the frame. */
+const place = (rect: TextRect, frameW: number, frameH: number) => ({
+  left: `${(rect.x / frameW) * 100}%`,
+  top: `${(rect.y / frameH) * 100}%`,
+  width: `${(rect.w / frameW) * 100}%`,
+  height: `${(rect.h / frameH) * 100}%`,
+});
+
+/** Mask that is solid over the zone and fades to the edges of the effect around it, like the render. */
+function fadeMask(zone: TextRect, effect: TextRect): React.CSSProperties {
+  const fade = (side: string, before: number, size: number, total: number) =>
+    `linear-gradient(${side}, ${before > 0 ? 'transparent' : '#000'}, #000 ${(before / total) * 100}%, #000 ${((before + size) / total) * 100}%, ${before + size < total ? 'transparent' : '#000'})`;
+  return {
+    maskImage: [
+      fade('to right', zone.x - effect.x, zone.w, effect.w),
+      fade('to bottom', zone.y - effect.y, zone.h, effect.h),
+    ].join(', '),
+    maskComposite: 'intersect',
+  };
 }
 
 interface Props {
@@ -73,7 +94,8 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
       const cue = subtitles.find((s) => trackOf(s) === track && time >= s.start && time <= s.end && s.text.trim());
       const settings = settingsForTrack(blurState, track);
       const text = cue?.text.trim() ?? PLACEHOLDER_TEXT;
-      return { track, text, settings, idle: !cue, rect: calculateTextRect(text, width, height, settings) };
+      const rect = calculateTextRect(text, width, height, settings);
+      return { track, text, settings, idle: !cue, rect, effect: effectRect(rect, width, height, settings) };
     });
   }, [subtitles, currentFrameIndex, fps, trackCount, blurState, width, height]);
 
@@ -110,44 +132,55 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
   return (
     <div data-zones className="absolute inset-0 z-10 pointer-events-none">
       {zones.map((zone) => {
-        const { track, rect, settings, idle } = zone;
+        const { track, rect, effect, settings, idle } = zone;
         const isCurrent = track === activeTrack;
         const blurred = liveBlur && !idle && settings.mode === 'blur';
         // Playback shows the result, so a zone that is being blurred loses its frame.
         const framed = showFrames && !(isPlaying && settings.mode === 'blur');
         return (
-          <div
-            key={track}
-            title={framed ? t('editor.dragZone') : undefined}
-            onPointerDown={(e) => framed && startDrag(e, zone, 'move')}
-            className={cn(
-              'absolute touch-none',
-              framed && 'pointer-events-auto cursor-move border-2',
-              framed && trackColor(track).border,
-              framed && (idle || !isCurrent) && 'border-dashed',
-              isCurrent && 'z-10',
-            )}
-            style={{
-              left: `${(rect.x / width) * 100}%`,
-              top: `${(rect.y / height) * 100}%`,
-              width: `${(rect.w / width) * 100}%`,
-              height: `${(rect.h / height) * 100}%`,
-              backdropFilter: blurred ? `blur(${(settings.sigma / width) * 100}cqw)` : undefined,
-            }}
-          >
-            {framed && (
-              <span className={cn('absolute bottom-full -left-0.5 px-2 py-0.5 rounded-t text-xs font-semibold text-brand-ink whitespace-nowrap', trackColor(track).bg)}>
-                {trackCount > 1 ? label(track) : t('editor.zone')}
-              </span>
-            )}
-            {framed && isCurrent && !isProcessing && HANDLES.map(({ handle, className }) => (
-              <i
-                key={handle}
-                onPointerDown={(e) => startDrag(e, zone, handle)}
-                className={cn('absolute w-3.5 h-3.5 bg-white border-2 rounded-[3px]', trackColor(track).border, className)}
+          <Fragment key={track}>
+            {blurred && (
+              <div
+                className="absolute"
+                style={{
+                  ...place(effect, width, height),
+                  ...fadeMask(rect, effect),
+                  backdropFilter: `blur(${(settings.sigma / width) * 100}cqw)`,
+                }}
               />
-            ))}
-          </div>
+            )}
+            {framed && isCurrent && (
+              <div
+                className={cn('absolute border border-dotted rounded opacity-70', trackColor(track).border)}
+                style={place(effect, width, height)}
+              />
+            )}
+            <div
+              title={framed ? t('editor.dragZone') : undefined}
+              onPointerDown={(e) => framed && startDrag(e, zone, 'move')}
+              className={cn(
+                'absolute touch-none',
+                framed && 'pointer-events-auto cursor-move border-2',
+                framed && trackColor(track).border,
+                framed && (idle || !isCurrent) && 'border-dashed',
+                isCurrent && 'z-10',
+              )}
+              style={place(rect, width, height)}
+            >
+              {framed && (
+                <span className={cn('absolute bottom-full -left-0.5 px-2 py-0.5 rounded-t text-xs font-semibold text-brand-ink whitespace-nowrap', trackColor(track).bg)}>
+                  {trackCount > 1 ? label(track) : t('editor.zone')}
+                </span>
+              )}
+              {framed && isCurrent && !isProcessing && HANDLES.map(({ handle, className }) => (
+                <i
+                  key={handle}
+                  onPointerDown={(e) => startDrag(e, zone, handle)}
+                  className={cn('absolute w-3.5 h-3.5 bg-white border-2 rounded-[3px]', trackColor(track).border, className)}
+                />
+              ))}
+            </div>
+          </Fragment>
         );
       })}
     </div>
