@@ -5,7 +5,7 @@ import cv2
 from subvision.domain.models import BlurSettings, PreviewCue
 from subvision.rendering.geometry import (
     calculate_text_roi,
-    effect_reach,
+    blur_reach,
 )
 from subvision.rendering.effects.blur import apply_blur_to_frame
 from subvision.rendering.cue_frames import clean_frame_indexes
@@ -34,7 +34,7 @@ def test_blur_covers_the_whole_zone_and_fades_only_outside_it():
 
     # Down to the border rows, where an inward fade used to leave letters sharp.
     assert np.abs(result[y : y + h, x : x + w].astype(int) - blurred[y : y + h, x : x + w]).max() <= 1
-    reach, _ = effect_reach(_settings(mode="blur"))
+    reach = blur_reach(SETTINGS)
     outside = np.ones(frame.shape[:2], dtype=bool)
     outside[y - reach : y + h + reach, x - reach : x + w + reach] = False
     assert np.array_equal(result[outside], original[outside])

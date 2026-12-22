@@ -93,20 +93,13 @@ def calculate_text_roi(text: str, width: int, height: int, settings: BlurSetting
     return final_x, final_y, final_w, final_h
 
 
-def effect_reach(settings: BlurSettings) -> tuple[int, int]:
-    """How far (x, y) an effect spreads beyond the text ROI. The frontend mirrors this to outline it."""
-    if settings.mode == "blur":
-        return blur_reach(settings), blur_reach(settings)
-    return hybrid_reach(settings.font_size)
-
-
 def blur_reach(settings: BlurSettings) -> int:
-    """Margin where blur fades out around the text zone."""
+    """Margin in px where blur fades out around the text zone. The frontend mirrors both margins to outline them."""
     return max(0, settings.feather)
 
 
 def hybrid_reach(font_size_px: int) -> tuple[int, int]:
-    """Margin where hybrid samples the background and dissolves its seam."""
+    """Margin (x, y) where hybrid samples the background and dissolves its seam."""
     return max(12, int(font_size_px * 0.5)), max(20, int(font_size_px * 1.4))
 
 
