@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from subvision.api.schemas import ProcessConfig
 from subvision.core.timeline import Timeline
 from subvision.processing.presets import resolve_config, get_preset_config
 from subvision.processing.filters import ImagePipeline
@@ -12,7 +13,7 @@ def test_resolve_config_overrides():
         {
             "preset": "⚖️ Balance",
             "step": 3,
-            "conf_threshold": 90,
+            "min_conf": 90,
             "smart_skip": False,
             "motion_mse_thresh": 25,
         }
@@ -21,6 +22,13 @@ def test_resolve_config_overrides():
     assert config["min_conf"] == 90
     assert config["smart_skip"] is False
     assert config["motion_mse_thresh"] == 25.0
+
+
+async def test_confidence_chosen_over_the_server_defaults_reaches_the_pipeline(client):
+    defaults = (await client.get("/api/process/process-defaults")).json()
+    request = ProcessConfig(**{**defaults, "min_conf": 60}, filename="v.mp4", client_id="c")
+    assert defaults["min_conf"] == 85
+    assert resolve_config(request.model_dump(mode="json"))["min_conf"] == 60
 
 
 def test_balance_preset_defaults():

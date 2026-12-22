@@ -87,7 +87,6 @@ async def get_process_defaults():
         **config,
         "preset": "⚖️ Balance",
         "languages": "en",
-        "conf_threshold": config["min_conf"],
     }
 
 

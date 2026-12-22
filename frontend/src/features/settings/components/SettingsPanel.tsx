@@ -161,8 +161,8 @@ export const SettingsPanel = () => {
           label={t('ocr.minConfidence')}
           min={50} max={100} step={1} suffix="%"
           disabled={isProcessing}
-          value={config.conf_threshold ?? 85}
-          onChange={(e) => setConfig({ conf_threshold: Number(e.target.value) })}
+          value={config.min_conf ?? 85}
+          onChange={(e) => setConfig({ min_conf: Number(e.target.value) })}
         />
         <div className="flex flex-col gap-2">
           <Slider

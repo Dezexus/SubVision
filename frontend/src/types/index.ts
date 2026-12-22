@@ -46,7 +46,6 @@ export interface ProcessConfig {
   preset: string;
   languages: string;
   step?: number;
-  conf_threshold?: number;
   min_conf?: number;
   smart_skip?: boolean;
   motion_mse_thresh?: number;

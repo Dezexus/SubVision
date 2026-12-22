@@ -42,7 +42,6 @@ class ProcessConfig(BaseModel):
     rois: Optional[List[List[int]]] = None
     step: Optional[int] = None
     min_conf: Optional[float] = None
-    conf_threshold: Optional[float] = None
     smart_skip: Optional[bool] = None
     motion_mse_thresh: Optional[float] = None
     gap_tolerance: Optional[int] = None

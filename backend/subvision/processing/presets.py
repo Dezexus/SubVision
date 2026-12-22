@@ -74,9 +74,6 @@ def resolve_config(params: dict[str, Any]) -> ConfigType:
     """Merge preset defaults with optional request overrides."""
     config = get_preset_config(str(params.get("preset", "⚖️ Balance")))
 
-    if params.get("conf_threshold") is not None:
-        config["min_conf"] = float(params["conf_threshold"])
-
     for key in _OVERRIDE_KEYS:
         if params.get(key) is not None:
             value = params[key]
