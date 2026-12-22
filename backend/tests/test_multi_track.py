@@ -10,9 +10,8 @@ from subvision.domain.models import PreviewCue, RenderConfig
 from subvision.rendering.effects.factory import build_track_effects
 
 
-def test_resolve_rois_prefers_list_and_caps_count():
-    assert resolve_rois({"roi": [1, 2, 3, 4]}) == [[1, 2, 3, 4]]
-    assert resolve_rois({"roi": [1, 2, 3, 4], "rois": [[5, 6, 7, 8]]}) == [[5, 6, 7, 8]]
+def test_resolve_rois_caps_count_and_defaults_to_the_whole_frame():
+    assert resolve_rois({"rois": [[5, 6, 7, 8]]}) == [[5, 6, 7, 8]]
     assert len(resolve_rois({"rois": [[0, 0, 1, 1]] * 5})) == 3
     assert resolve_rois({}) == [[0, 0, 0, 0]]
 

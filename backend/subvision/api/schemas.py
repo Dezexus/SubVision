@@ -30,9 +30,8 @@ class ProcessConfig(BaseModel):
     filename: str
     client_id: str
     languages: str = Field(default="en")
-    roi: list[int] = Field(default=[0, 0, 0, 0])
-    # One ROI per subtitle track; overrides `roi` when given.
-    rois: list[list[int]] | None = None
+    # One ROI per subtitle track. Without any, the whole frame is read.
+    rois: list[list[int]] = Field(default_factory=list)
     step: int | None = None
     min_conf: float | None = None
     smart_skip: bool | None = None

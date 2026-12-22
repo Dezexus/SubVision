@@ -19,11 +19,9 @@ MAX_REGIONS = 3
 
 
 def resolve_rois(params: dict[str, Any]) -> list[list[int]]:
-    """One ROI per subtitle track. `rois` wins over the legacy single `roi`."""
+    """One ROI per subtitle track; an empty one, which means the whole frame, if none is given."""
     rois = [list(r) for r in (params.get("rois") or []) if r and len(r) == 4]
-    if not rois:
-        rois = [list(params.get("roi") or [0, 0, 0, 0])]
-    return rois[:MAX_REGIONS]
+    return rois[:MAX_REGIONS] or [[0, 0, 0, 0]]
 
 
 @dataclass
