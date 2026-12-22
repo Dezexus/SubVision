@@ -86,7 +86,7 @@ export const en = {
     modeBlur: 'Blur',
     modeBlurHint: 'The text turns into a soft spot. Predictable on any background.',
     modeHybrid: 'Restore the background',
-    modeHybridHint: 'Letters are filled in from the pixels around them, with a light blur on top.',
+    modeHybridHint: 'On a still scene the background comes from the frames next to the subtitle. Elsewhere letters are filled in from the pixels around them, with a light blur on top.',
     strength: 'Blur strength',
     softness: 'Edge softness',
     sharedHint: 'Method, strength and softness are the same for every track.',

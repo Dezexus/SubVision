@@ -336,7 +336,7 @@ def test_inpaint_effect_compares_a_cue_with_the_frames_around_it(monkeypatch):
     effect.prepare([{"text": "Hello", "start": 1.0, "end": 3.0}], 520, 220, 20.0, 100, "v.mp4")
 
     assert min(read) == 16 and max(read) == 63
-    ((_, mask),) = effect.frame_inpaint_map[40]
+    ((_, mask, _),) = effect.frame_inpaint_map[40]
     assert 0.15 < (mask > 0).mean() < 0.9
     result = effect.apply(_with_text(_scene()), 40)
     assert np.array_equal(result, effect.apply(_with_text(_scene()), 40))
@@ -374,3 +374,97 @@ def test_preview_builds_the_mask_of_the_render(monkeypatch):
     # A frame alone gives another mask: the background details stay in it.
     alone = blur_preview.generate_blur_preview("v.mp4", 40, [blur_preview.PreviewCue("Hello", settings)])
     assert not np.array_equal(alone, rendered)
+
+
+def _prepared(monkeypatch, frame_at, cue=(1.0, 3.0), **settings):
+    """Hybrid effect for the cue "Hello" on a 100-frame, 20 fps video made of ``frame_at(index)``."""
+    from subvision.core.timeline import Timeline
+    from subvision.rendering.effects import inpainting
+
+    monkeypatch.setattr(inpainting, "extract_frame_cv2", lambda _path, index, dar=None: (frame_at(round(index)), 520))
+    monkeypatch.setattr(inpainting, "get_timeline", lambda _path: Timeline(20.0))
+    effect = inpainting.InpaintEffect({**SETTINGS, "mode": "hybrid", "y": 130, "x_offset": -140, **settings})
+    effect.prepare([{"text": "Hello", "start": cue[0], "end": cue[1]}], 520, 220, 20.0, 100, "v.mp4")
+    return effect
+
+
+def _without_references(effect):
+    from subvision.rendering.effects.inpainting import InpaintEffect
+
+    plain = InpaintEffect(effect.blur_settings)
+    plain.frame_inpaint_map = {index: [(roi, mask, ()) for roi, mask, _ in regions] for index, regions in effect.frame_inpaint_map.items()}
+    return plain
+
+
+def _error(result: np.ndarray, truth: np.ndarray) -> float:
+    return float(np.abs(result[60:150].astype(int) - truth[60:150]).mean())
+
+
+def test_still_scene_gets_its_background_back_from_a_frame_nearby(monkeypatch):
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else _scene())
+    ((_, _, references),) = effect.frame_inpaint_map[40]
+    assert len(references) == 2
+
+    restored = effect.apply(_with_text(_scene()), 40)
+    blurred = _without_references(effect).apply(_with_text(_scene()), 40)
+    assert _error(restored, _scene()) < 0.2 * _error(blurred, _scene())
+    # The lines of the background run on through the place of the text.
+    assert np.abs(restored.astype(int) - _scene()).max() <= 12
+
+
+def test_brightness_drift_is_carried_over_to_the_restored_background(monkeypatch):
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else _scene())
+    brighter = cv2.add(_scene(), (6, 6, 6, 0))
+    assert _error(effect.apply(_with_text(brighter), 40), brighter) < 0.5
+
+
+@pytest.mark.parametrize("opacity", [0.15, 0.3, 0.6, 1.0])
+def test_frame_that_still_shows_the_text_is_not_used(monkeypatch, opacity):
+    faded = cv2.addWeighted(_with_text(_scene()), opacity, _scene(), 1 - opacity, 0)
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else faded)
+    assert effect.frame_inpaint_map[40][0][2] == ()
+
+
+def test_frame_of_another_scene_is_not_used(monkeypatch):
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else _scene(seed=9))
+    assert effect.frame_inpaint_map[40][0][2] == ()
+
+
+def test_scene_cut_inside_a_cue_uses_the_frame_of_each_side(monkeypatch):
+    def frame_at(i):
+        scene = _scene() if i < 40 else _scene(seed=9)
+        return _with_text(scene) if 20 <= i < 60 else scene
+
+    effect = _prepared(monkeypatch, frame_at)
+    for index, seed in ((30, 3), (50, 9)):
+        assert _error(effect.apply(_with_text(_scene(seed=seed)), index), _scene(seed=seed)) < 0.5
+
+
+def test_changed_frame_falls_back_to_the_fill(monkeypatch):
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else _scene())
+    moved = _with_text(_scene(seed=9))
+    assert np.array_equal(effect.apply(moved.copy(), 40), _without_references(effect).apply(moved.copy(), 40))
+
+
+def test_object_passing_the_zone_is_kept(monkeypatch):
+    def with_object(frame):
+        cv2.rectangle(frame, (200, 40), (230, 180), (30, 60, 200), -1)
+        return frame
+
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else _scene())
+    result = effect.apply(_with_text(with_object(_scene())), 40)
+    # The old background is not painted over the object, and far from it the scene is restored.
+    assert np.abs(result[70:140, 205:225].astype(int) - (30, 60, 200)).mean() < 40
+    assert _error(result[:, :120], _scene()[:, :120]) < 0.5
+
+
+def test_text_missing_from_the_mask_is_still_hidden(monkeypatch):
+    # A zone wider than the text the mask was built from, with more text in it on this frame.
+    effect = _prepared(monkeypatch, lambda i: _with_text(_scene()) if 20 <= i < 60 else _scene(), x_offset=-90, width_multiplier=4.0)
+    ((roi, _, references),) = effect.frame_inpaint_map[40]
+    shown = _with_text(_scene(), "Hello big world")
+    extra = cv2.absdiff(shown, _with_text(_scene())).max(axis=2) > 40
+    assert references and extra[:, roi[0] : roi[0] + roi[2]].sum() == extra.sum() > 500
+
+    result = effect.apply(shown.copy(), 40)
+    assert np.abs(result.astype(int) - shown)[extra].mean() > 30

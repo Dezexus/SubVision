@@ -1,7 +1,9 @@
 """Hybrid OpenCV inpainting for burned-in subtitle removal.
 
 Contract: always hide the subtitle inside an active cue ROI.
-Clean TELEA fill is best-effort; band-limited blur is the reliability floor.
+Where the scene is the same as in a frame next to the cue, the background under the
+text comes from that frame. Elsewhere clean TELEA fill is best-effort and band-limited
+blur is the reliability floor.
 """
 
 from __future__ import annotations
@@ -43,6 +45,22 @@ _MIN_TEXT_COVERAGE = 0.15
 # Clean frames are looked for this far from a cue: past fades and timing errors, within the scene.
 _CLEAN_GAP_SEC = 0.15
 _CLEAN_SEARCH_SEC = 1.0
+
+# A frame next to a cue is kept as a JPEG of the zone: a film has thousands of cues.
+# Full-resolution color, or thin colored details would come back with the wrong hue.
+_REFERENCE_FORMAT = [cv2.IMWRITE_JPEG_QUALITY, 95, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
+# With this share of the text restored from one frame, the other one is not tried.
+_ENOUGH_RESTORED = 0.9
+# Smooth change of brightness since that frame, in levels, that is carried over to its pixels.
+_LIGHT_DRIFT = 12.0
+# The frame still shows the cue, half faded, if its pixels follow the text this closely.
+_GHOST_CORRELATION = 0.3
+# Share of the mask that has to differ from the frame for it to count as text.
+_MIN_TEXT_SHARE = 0.03
+# Share of the text that has to lie in an unchanged part of the scene for a sample to judge a frame.
+_SAME_SCENE = 0.3
+
+Reference = bytes
 
 
 def _odd_kernel_size(size: int, max_dim: int) -> int:
@@ -413,6 +431,118 @@ def _add_grain(crop: np.ndarray, alpha: np.ndarray, level: float, seed: int) -> 
     return np.clip(np.rint(crop + noise[..., None]), 0, 255).astype(np.uint8)
 
 
+def _local_mean(values: np.ndarray, known: np.ndarray, size: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Mean of the known pixels around each pixel, and whether there were enough of them."""
+    weight = cv2.blur(known.astype(np.float32), (size, size))
+    total = cv2.blur(values * (known if values.ndim == 2 else known[..., None]), (size, size))
+    return total / np.maximum(weight if values.ndim == 2 else weight[..., None], 1e-3), weight > 0.05
+
+
+def _same_level(noise: float) -> float:
+    """Difference between two frames of one scene that noise alone does not reach, after a 3x3 average."""
+    return max(float(_SAME_LEVEL), 2.0 * noise)
+
+
+def _differs(crop: np.ndarray, other: np.ndarray, noise: float) -> np.ndarray:
+    return cv2.absdiff(cv2.blur(crop, (3, 3)), cv2.blur(other, (3, 3))).max(axis=2) > _same_level(noise)
+
+
+def _restore_from(
+    crop: np.ndarray,
+    reference: np.ndarray,
+    work_mask: np.ndarray,
+    font_size_px: int,
+    noise: float,
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Background of the crop taken from a frame without the cue, and how far to trust it, 0 to 1.
+
+    Trust is None where nothing around the text has changed since that frame. It drops near
+    pixels that have: something moved there, or text was left out of the mask.
+    """
+    known = work_mask == 0
+    size = _odd_kernel_size(2 * font_size_px + 1, 10**6)
+    drift, measured = _local_mean(crop - reference, known, size)
+    drift = np.where(measured[..., None], drift, 0.0)
+    restored = reference + np.clip(drift, -_LIGHT_DRIFT, _LIGHT_DRIFT)
+
+    moved = (_differs(crop, restored, noise) & known).astype(np.uint8)
+    # Single pixels are noise; a moving object or a letter is larger.
+    moved = cv2.morphologyEx(moved, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    moved |= (np.abs(drift).max(axis=2) > _LIGHT_DRIFT).astype(np.uint8)
+    if not moved.any():
+        return restored, None
+    # What moves beside the text most likely moves under it too.
+    spread = cv2.dilate(moved, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    soft = _odd_kernel_size(font_size_px, 10**6)
+    return restored, 1.0 - cv2.GaussianBlur(spread.astype(np.float32), (soft, soft), 0)
+
+
+def _shows_ghost(crop: np.ndarray, reference: np.ndarray, glyphs: np.ndarray, known: np.ndarray, font_size_px: int) -> bool:
+    """Whether the reference frame still shows the text of the crop, faded.
+
+    Then its pixels differ from their surroundings the same way the text differs from them.
+    """
+    now, then = (cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for image in (crop, reference))
+    around, measured = _local_mean(then, known, _odd_kernel_size(2 * font_size_px + 1, 10**6))
+    where = glyphs & measured
+    if where.sum() < 16:
+        return False
+    stands_out, text = (then - around)[where], (now - then)[where]
+    if stands_out.std() < 1e-3 or text.std() < 1e-3:
+        return False
+    return float(np.corrcoef(stands_out, text)[0, 1]) > _GHOST_CORRELATION
+
+
+def _decode(reference: Reference, shape: Tuple[int, ...]) -> Optional[np.ndarray]:
+    image = cv2.imdecode(np.frombuffer(reference, np.uint8), cv2.IMREAD_COLOR)
+    return image.astype(np.float32) if image is not None and image.shape == shape else None
+
+
+def cue_references(
+    samples: Sequence[np.ndarray],
+    clean_frames: Sequence[np.ndarray],
+    roi: Tuple[int, int, int, int],
+    font_size_px: int,
+    mask: np.ndarray,
+) -> Tuple[Reference, ...]:
+    """Frames next to a cue to take its background from, as crops of the zone.
+
+    A frame is kept only if a sample of the cue proves it: the same scene, with the text
+    in the sample and no trace of it in the frame.
+    """
+    if not samples or _mask_coverage(mask) == 0.0:
+        return ()
+    area = _hybrid_work_area(samples[0].shape, roi, font_size_px, mask)
+    if area is None:
+        return ()
+    (x, y, w, h), work_mask, _, _ = area
+    text = work_mask > 0
+    references = []
+    for clean in clean_frames:
+        if clean.shape != samples[0].shape:
+            continue
+        encoded = cv2.imencode(".jpg", clean[y : y + h, x : x + w], _REFERENCE_FORMAT)[1].tobytes()
+        reference = _decode(encoded, (h, w, 3))
+        if reference is None:
+            continue
+        proofs = []
+        for frame in samples:
+            crop = frame[y : y + h, x : x + w].astype(np.float32)
+            noise = _noise_level(frame, (x, y, w, h)) or 0.0
+            restored, trust = _restore_from(crop, reference, work_mask, font_size_px, noise)
+            if trust is not None and trust[text].mean() < _SAME_SCENE:
+                continue
+            # Judged where the scene has not changed: elsewhere any difference may be motion.
+            steady = text if trust is None else text & (trust > 0.5)
+            glyphs = steady & _differs(crop, restored, noise)
+            # Too few: the sample is from before the text appears, or the frame shows the same text.
+            if glyphs.sum() >= _MIN_TEXT_SHARE * steady.sum():
+                proofs.append(not _shows_ghost(crop, restored, glyphs, ~text, font_size_px))
+        if proofs and all(proofs):
+            references.append(encoded)
+    return tuple(references)
+
+
 def _apply_hybrid_inpaint(
     frame: np.ndarray,
     roi: Tuple[int, int, int, int],
@@ -422,15 +552,64 @@ def _apply_hybrid_inpaint(
     apply_residual_blur: bool = True,
     blur_settings: Optional[Dict[str, Any]] = None,
     grain_seed: int = 0,
+    references: Sequence[Reference] = (),
 ) -> np.ndarray:
-    """Inpaint glyphs, always apply soft band blur with expanded feather margin, then restore grain."""
+    """Remove the text of a cue from the frame.
+
+    The background comes from ``references``, frames next to the cue, where the scene is
+    still the same. Elsewhere: inpaint glyphs, always apply soft band blur with expanded
+    feather margin, then restore grain.
+    """
     if mask is None:
         mask = generate_text_mask(frame, roi, font_size_px)
     area = _hybrid_work_area(frame.shape, roi, font_size_px, mask)
     if area is None:
         return frame
     (wx, wy, ww, wh), work_mask, pad_x, pad_y = area
+    crop = frame[wy : wy + wh, wx : wx + ww]
 
+    restored, trust = None, np.zeros((wh, ww), dtype=np.float32)
+    if references and _mask_coverage(work_mask) > 0.0:
+        glyph_alpha = _hybrid_glyph_alpha(work_mask, font_size_px, pad_x, pad_y)
+        noise = _noise_level(frame, (wx, wy, ww, wh)) or 0.0
+        best = 0.0
+        for reference in references:
+            image = _decode(reference, crop.shape)
+            if image is None:
+                continue
+            candidate, candidate_trust = _restore_from(crop.astype(np.float32), image, work_mask, font_size_px, noise)
+            if candidate_trust is None:
+                restored, trust = candidate, None
+                break
+            share = float((candidate_trust * glyph_alpha).sum() / max(float(glyph_alpha.sum()), 1e-3))
+            if share > best:
+                best, restored, trust = share, candidate, candidate_trust
+            if best >= _ENOUGH_RESTORED:
+                break
+
+    if restored is None:
+        frame[wy : wy + wh, wx : wx + ww] = _hybrid_fill(frame, area, font_size_px, apply_residual_blur, blur_settings, grain_seed)
+        return frame
+
+    alpha = glyph_alpha[..., None]
+    result = restored * alpha + crop * (1.0 - alpha)
+    if trust is not None:
+        fallback = _hybrid_fill(frame, area, font_size_px, apply_residual_blur, blur_settings, grain_seed)
+        result = result * trust[..., None] + fallback * (1.0 - trust[..., None])
+    frame[wy : wy + wh, wx : wx + ww] = np.clip(np.rint(result), 0, 255).astype(np.uint8)
+    return frame
+
+
+def _hybrid_fill(
+    frame: np.ndarray,
+    area: Tuple[Tuple[int, int, int, int], np.ndarray, int, int],
+    font_size_px: int,
+    apply_residual_blur: bool,
+    blur_settings: Optional[Dict[str, Any]],
+    grain_seed: int,
+) -> np.ndarray:
+    """The work area with glyphs inpainted, the soft band blurred and grain restored."""
+    (wx, wy, ww, wh), work_mask, pad_x, pad_y = area
     crop = frame[wy : wy + wh, wx : wx + ww].copy()
     kept = np.ones((wh, ww), dtype=np.float32)
 
@@ -455,8 +634,7 @@ def _apply_hybrid_inpaint(
             crop = _gaussian_blur_blend(crop, band_alpha, sigma)
             kept *= 1.0 - band_alpha
 
-    frame[wy : wy + wh, wx : wx + ww] = _add_grain(crop, 1.0 - kept, _grain_level(frame, (wx, wy, ww, wh)), grain_seed)
-    return frame
+    return _add_grain(crop, 1.0 - kept, _grain_level(frame, (wx, wy, ww, wh)), grain_seed)
 
 
 def cue_mask_samples(start_f: int, end_f: int) -> List[int]:
@@ -520,14 +698,15 @@ def cue_work_area(
     total_frames: int,
     busy: np.ndarray,
     read_frame: Callable[[int], Optional[np.ndarray]],
-) -> Tuple[Tuple[int, int, int, int], np.ndarray]:
-    """Region and text mask hybrid uses on every frame of a cue. The render and the preview share it.
+) -> Tuple[Tuple[int, int, int, int], np.ndarray, Tuple[Reference, ...]]:
+    """Region, text mask and background frames hybrid uses on every frame of a cue. The render and the preview share it.
 
     ``busy`` marks the frames where the track shows a cue; ``read_frame`` returns a frame by its number.
     """
     start_f, end_f = frames
     clean_idxs = clean_frame_indexes(start_f, end_f, fps, total_frames, busy)
     clean_frames = [frame for frame in map(read_frame, clean_idxs) if frame is not None]
+    samples: List[np.ndarray] = []
     sample_masks: List[np.ndarray] = []
     refined_masks: List[np.ndarray] = []
     # Only the sparse samples are decoded, rather than every frame of the cue.
@@ -535,10 +714,12 @@ def cue_work_area(
         frame = read_frame(idx)
         if frame is None:
             continue
+        samples.append(frame)
         sample_masks.append(generate_text_mask(frame, roi, font_size_px))
         if clean_frames:
             refined_masks.append(generate_text_mask(frame, roi, font_size_px, clean_frames))
-    return cue_text_mask(sample_masks, roi, max(2, int(font_size_px * 0.2)), refined_masks)
+    work_roi, work_mask = cue_text_mask(sample_masks, roi, max(2, int(font_size_px * 0.2)), refined_masks)
+    return work_roi, work_mask, cue_references(samples, clean_frames, work_roi, font_size_px, work_mask)
 
 
 class InpaintEffect:
@@ -547,8 +728,8 @@ class InpaintEffect:
     def __init__(self, blur_settings: Dict[str, Any]) -> None:
         self.blur_settings = blur_settings
         self.font_size_px = int(blur_settings.get("font_size", 21))
-        # frame -> list of (roi, mask); mask may be all-zeros → band-blur only
-        self.frame_inpaint_map: Dict[int, List[Tuple[Tuple[int, int, int, int], np.ndarray]]] = {}
+        # frame -> list of (roi, mask, background frames); mask may be all-zeros → band-blur only
+        self.frame_inpaint_map: Dict[int, List[Tuple[Tuple[int, int, int, int], np.ndarray, Tuple[Reference, ...]]]] = {}
 
     def prepare(
         self,
@@ -571,6 +752,7 @@ class InpaintEffect:
             extracted = extract_frame_cv2(video_path, timeline.frame_to_time(index) * fps, dar=width / height)
             return extracted[0] if extracted else None
 
+        restorable = 0
         busy = np.zeros(max(total_frames, 1), dtype=bool)
         for sub in subtitles:
             if sub.get("text", "").strip():
@@ -587,25 +769,27 @@ class InpaintEffect:
             start_f, end_f = cue_frame_range(sub, fps, total_frames)
             if end_f <= start_f:
                 continue
-            work_roi, work_mask = cue_work_area(roi, self.font_size_px, (start_f, end_f), fps, total_frames, busy, read_frame)
+            region = cue_work_area(roi, self.font_size_px, (start_f, end_f), fps, total_frames, busy, read_frame)
+            restorable += bool(region[2])
 
             for f_idx in range(start_f, end_f):
                 if f_idx not in self.frame_inpaint_map:
                     self.frame_inpaint_map[f_idx] = []
-                self.frame_inpaint_map[f_idx].append((work_roi, work_mask))
+                self.frame_inpaint_map[f_idx].append(region)
 
         total_entries = sum(len(v) for v in self.frame_inpaint_map.values())
         logger.info(
-            "InpaintEffect prepared %d frame-region entries across %d frames",
+            "InpaintEffect prepared %d frame-region entries across %d frames; %d cues can take the background from a frame nearby",
             total_entries,
             len(self.frame_inpaint_map),
+            restorable,
         )
 
     def apply(self, frame: np.ndarray, frame_index: int) -> np.ndarray:
         if frame_index not in self.frame_inpaint_map:
             return frame
 
-        for roi, mask in self.frame_inpaint_map[frame_index]:
+        for roi, mask, references in self.frame_inpaint_map[frame_index]:
             frame = _apply_hybrid_inpaint(
                 frame,
                 roi,
@@ -614,6 +798,7 @@ class InpaintEffect:
                 apply_residual_blur=True,
                 blur_settings=self.blur_settings,
                 grain_seed=frame_index,
+                references=references,
             )
         return frame
 

@@ -9,6 +9,7 @@ from subvision.core.timeline import get_timeline
 from subvision.core.video_io import extract_frame_cv2, get_video_metadata
 from subvision.rendering.effects.blur import apply_blur_to_frame
 from subvision.rendering.effects.inpainting import (
+    Reference,
     _apply_hybrid_inpaint,
     cue_frame_range,
     cue_text_mask,
@@ -52,8 +53,9 @@ def generate_blur_preview(video_path: str, frame_index: int, cues: List[PreviewC
         font_size_px = int(cue.settings.get("font_size", 21))
         if cue.span is None:
             work_roi, work_mask = cue_text_mask([generate_text_mask(frame, roi, font_size_px)], roi, max(2, int(font_size_px * 0.2)))
+            references: Tuple[Reference, ...] = ()
         else:
-            work_roi, work_mask = _cue_work_area(video_path, os.path.getmtime(video_path), roi, font_size_px, cue.span, cue.nearby)
+            work_roi, work_mask, references = _cue_work_area(video_path, os.path.getmtime(video_path), roi, font_size_px, cue.span, cue.nearby)
         frame = _apply_hybrid_inpaint(
             frame,
             work_roi,
@@ -62,14 +64,15 @@ def generate_blur_preview(video_path: str, frame_index: int, cues: List[PreviewC
             apply_residual_blur=True,
             blur_settings=cue.settings,
             grain_seed=frame_index,
+            references=references,
         )
     return frame
 
 
 # Cached, since it decodes several frames and stays the same for every frame of the cue.
 @functools.lru_cache(maxsize=64)
-def _cue_work_area(video_path: str, _mtime: float, roi: Roi, font_size_px: int, span: Span, nearby: Tuple[Span, ...]) -> Tuple[Roi, np.ndarray]:
-    """The region and mask the render would use for the cue."""
+def _cue_work_area(video_path: str, _mtime: float, roi: Roi, font_size_px: int, span: Span, nearby: Tuple[Span, ...]) -> Tuple[Roi, np.ndarray, Tuple[Reference, ...]]:
+    """The region, mask and background frames the render would use for the cue."""
     timeline = get_timeline(video_path)
     meta = get_video_metadata(video_path)
     fps, total_frames = meta["fps"], meta["total_frames"]
