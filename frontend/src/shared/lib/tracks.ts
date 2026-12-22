@@ -13,7 +13,7 @@ export function countTracks(regionCount: number, subtitles: SubtitleItem[]): num
 }
 
 /** Colors per track, shared by the canvas and the timeline (tokens in index.css). */
-export const TRACK_COLORS = [
+const TRACK_COLORS = [
   { border: 'border-track-0', bg: 'bg-track-0', css: 'var(--color-track-0)' },
   { border: 'border-track-1', bg: 'bg-track-1', css: 'var(--color-track-1)' },
   { border: 'border-track-2', bg: 'bg-track-2', css: 'var(--color-track-2)' },

@@ -3,13 +3,9 @@
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import TypeVar
-
-T = TypeVar("T")
-R = TypeVar("R")
 
 
-def map_ordered(fn: Callable[[T], R], items: Iterable[T], workers: int) -> Iterator[R]:
+def map_ordered[T, R](fn: Callable[[T], R], items: Iterable[T], workers: int) -> Iterator[R]:
     """Yield ``fn(item)`` in input order, computing up to ``workers`` items at once.
 
     Unlike ``Executor.map`` it does not read the whole input ahead, so a video

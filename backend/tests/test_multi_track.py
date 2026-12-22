@@ -4,14 +4,14 @@ import numpy as np
 
 from subvision.core.timeline import Timeline
 from subvision.domain.models import BlurSettings
-from subvision.processing.edge_refine import snap_abutting_by_track
+from subvision.processing.timing import snap_abutting_by_track
 from subvision.processing.pipeline import merge_tracks, resolve_rois
-from subvision.rendering.models import RenderTaskConfig
+from subvision.domain.models import PreviewCue, RenderConfig
+from subvision.rendering.effects.factory import build_track_effects
 
 
-def test_resolve_rois_prefers_list_and_caps_count():
-    assert resolve_rois({"roi": [1, 2, 3, 4]}) == [[1, 2, 3, 4]]
-    assert resolve_rois({"roi": [1, 2, 3, 4], "rois": [[5, 6, 7, 8]]}) == [[5, 6, 7, 8]]
+def test_resolve_rois_caps_count_and_defaults_to_the_whole_frame():
+    assert resolve_rois({"rois": [[5, 6, 7, 8]]}) == [[5, 6, 7, 8]]
     assert len(resolve_rois({"rois": [[0, 0, 1, 1]] * 5})) == 3
     assert resolve_rois({}) == [[0, 0, 0, 0]]
 
@@ -84,7 +84,6 @@ def test_ocr_pipeline_writes_each_region_to_its_track(monkeypatch):
     items = run_ocr_pipeline(
         "unused.mp4",
         {
-            "preset": "⚖️ Balance",
             "smart_skip": False,
             "step": 1,
             # The third region is unset and must not OCR the whole frame.
@@ -102,7 +101,7 @@ def test_ocr_pipeline_writes_each_region_to_its_track(monkeypatch):
 
 
 def test_render_builds_one_effect_per_track_with_its_subtitles():
-    config = RenderTaskConfig(
+    config = RenderConfig(
         filename="v.mp4",
         client_id="c",
         blur_settings=BlurSettings(mode="hybrid"),
@@ -113,23 +112,23 @@ def test_render_builds_one_effect_per_track_with_its_subtitles():
             {"start": 2, "end": 3, "text": "legacy"},
         ],
     )
-    pairs = config.build_track_effects()
+    pairs = build_track_effects(config)
     assert [(e.__class__.__name__, [s["text"] for s in subs]) for e, subs in pairs] == [
         ("InpaintEffect", ["bottom", "legacy"]),
         ("BlurEffect", ["top"]),
     ]
-    assert pairs[1][0].blur_settings["y"] == 120
+    assert pairs[1][0].blur_settings.y == 120
 
 
 def test_render_track_without_settings_falls_back_to_blur_settings():
-    config = RenderTaskConfig(
+    config = RenderConfig(
         filename="v.mp4",
         client_id="c",
         blur_settings=BlurSettings(mode="blur", y=500),
         subtitles=[{"start": 0, "end": 1, "text": "x", "track": 2}],
     )
-    ((effect, _subs),) = config.build_track_effects()
-    assert effect.blur_settings["y"] == 500
+    ((effect, _subs),) = build_track_effects(config)
+    assert effect.blur_settings.y == 500
 
 
 def test_blur_preview_applies_each_cue_with_its_own_settings(monkeypatch):
@@ -139,11 +138,11 @@ def test_blur_preview_applies_each_cue_with_its_own_settings(monkeypatch):
     frame = rng.integers(0, 255, size=(200, 300, 3), dtype=np.uint8)
     monkeypatch.setattr(blur_preview, "extract_frame_cv2", lambda *_args: (frame, None))
 
-    base = BlurSettings(mode="blur", font_size=20, sigma=8, feather=0).model_dump()
+    base = BlurSettings(mode="blur", font_size=20, sigma=8, feather=0)
     out = blur_preview.generate_blur_preview(
         "unused.mp4",
         0,
-        cues=[blur_preview.PreviewCue("bottom text", {**base, "y": 190}), blur_preview.PreviewCue("top text", {**base, "y": 50})],
+        cues=[PreviewCue(text="bottom text", blur_settings=base.model_copy(update={"y": 190})), PreviewCue(text="top text", blur_settings=base.model_copy(update={"y": 50}))],
     )
 
     def changed(y0, y1):
@@ -211,7 +210,7 @@ def test_refinement_reuses_recognised_frames(monkeypatch):
 
 
 def test_smart_skip_counts_all_skips():
-    from subvision.processing.filters import ImagePipeline
+    from subvision.processing.image_pipeline import ImagePipeline
 
     pipeline = ImagePipeline([0, 0, 10, 10], {"smart_skip": True})
     still = np.zeros((10, 10, 3), dtype=np.uint8)

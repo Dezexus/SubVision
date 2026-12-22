@@ -1,4 +1,4 @@
-from typing import Protocol, Any, Dict
+from typing import Protocol, Any
 import numpy as np
 
 
@@ -18,7 +18,3 @@ class Effect(Protocol):
     def apply(self, frame: np.ndarray, frame_index: int) -> np.ndarray:
         """Apply the effect to a single frame."""
         ...
-
-    def get_debug_info(self) -> Dict[str, Any]:
-        """Return internal state for debugging, e.g. mask cache size."""
-        return {}

@@ -6,7 +6,7 @@ SubVision detects, extracts, and removes hardcoded subtitles from video: PaddleO
 
 ## Commands
 
-Run backend commands from `backend/`. `StaticFiles(directory="uploads")` and `cache_dir` are relative to the working directory.
+Run backend commands from `backend/`. `cache_dir` (`uploads`) is relative to the working directory.
 
 ```bash
 # Backend
@@ -62,7 +62,7 @@ This flow spans `api/routers/processing.py`, `core/jobs.py`, `worker.py`, and `f
 
 Clears of `active_job` and acks of `client_last_state` are compare-and-delete Lua scripts in `core/jobs.py`, because a replaced job's late cleanup must not clobber its successor.
 
-Cancellation sets the Redis key `job:{id}:cancel`, which the worker polls at most once per second through `RedisCancellationToken`. `TaskReporter` methods raise `TaskCancelledError`, so reporter calls are also cancellation points. The user-facing error string is exactly `"Task Cancelled"`.
+Cancellation sets the Redis key `job:{id}:cancel`, which the worker polls at most once per second through `RedisCancellationToken`. A pipeline stops only by raising `TaskCancelledError` (`raise_if_cancelled` in `core/cancellation.py`); `TaskReporter` methods raise it too, so reporter calls are also cancellation points. The user-facing error string is exactly `"Task Cancelled"`.
 
 To add a job kind, update `TASKS` in `worker.py`, `job_kind`, and `bindActiveJobId`. To add a WebSocket event, also update `WebSocketMessage` in `frontend/src/types/index.ts`.
 
@@ -72,11 +72,11 @@ To add a job kind, update `TASKS` in `worker.py`, `job_kind`, and `bindActiveJob
 
 ### Pipelines
 
-- **OCR** (`processing/pipeline.py`): sample every `step` frames → crop ROI → skip unchanged frames by motion → Paddle, in batches of `OCR_BATCH` → `SubtitleAggregator` → `edge_refine` re-OCRs around each boundary for frame-accurate timing, reusing text already read on the same frames (`known_texts`). There is no denoising: on noisy and heavily compressed copies it did not improve the text and took a third of the time. Every OCR call runs detection plus recognition: recognition alone on the full ROI misreads text at confidence above the threshold. Presets in `processing/presets.py` are keyed by emoji strings such as `"⚖️ Balance"`, which are also the IDs in requests; the frontend offers no choice and sends the server default.
+- **OCR** (`processing/pipeline.py`): sample every `step` frames → crop ROI → skip unchanged frames by motion → Paddle, in batches of `OCR_BATCH` → `SubtitleAggregator` → `edge_refine` re-OCRs around each boundary for frame-accurate timing, reusing text already read on the same frames (`known_texts`). There is no denoising: on noisy and heavily compressed copies it did not improve the text and took a third of the time. Every OCR call runs detection plus recognition: recognition alone on the full ROI misreads text at confidence above the threshold. `processing/presets.py` holds the one set of defaults; a request may override each value.
 - **Region search** (`processing/region_finder.py`, job kind `find`): reads whole frames spread over the video and takes the lines that keep one place and alignment while their text changes. Text that stays (a watermark) is left out, and the region is cut so that it does not touch it: OCR would glue it to every cue. The frontend keeps the job in the OCR slot (`activeOcrJobId`).
 - **Cue boxes**: OCR stores `box` (`[x, y, w, h]` in frame pixels) with each cue, and `calculate_text_roi` builds the removal zone from it when `fit_text` is on. Cues without a box (SRT import, added by hand) fall back to the size estimated from the text. `calculateTextRect` in the frontend mirrors this.
 - **Tracks**: `ProcessConfig.rois` holds up to 3 ROIs; each is a subtitle track with its own `ImagePipeline` and `SubtitleAggregator`, and items carry `track` (missing means 0). An empty ROI means the whole frame only for track 0; empty extra regions are skipped. Edge refine runs all tracks in one video pass and snaps abutting cues only within a track. Rendering builds one effect per track from `track_blur_settings` (falling back to `blur_settings`), and SRT export writes one file per track.
-- **Render** (`rendering/pipeline.py`): `RenderTaskConfig.build_effects()` picks `BlurEffect`, or `InpaintEffect` alone for `hybrid` mode. In `hybrid` the background under the text comes from a frame next to the cue (`cue_references`, kept as JPEG crops) wherever the scene is still the same; TELEA plus the band blur is the fallback, per pixel. Do not stack them: `InpaintEffect` applies its own ring blur, and a full-ROI blur would smear the reconstructed background. Both effects spread beyond the text zone: `effect_reach` in `rendering/geometry.py` says how far, and `effectReach` in the frontend mirrors it for the outline. The preview is always drawn by the server with the render's code, and gets the cue's times to build the same text mask (`cue_work_area`). Frames go through `AsyncVideoWriter`: NVENC through PyAV if its wheel has it, otherwise piped to the system ffmpeg's `h264_nvenc`, with libx264 as the last fallback. Then `FFmpegTranscoder` copies every audio track (AAC only if the container refuses the codec) and restores aspect ratio. Variable frame rate frames are piped as NUT, because raw video has no timestamps. WebM sources render to MKV. Effects run in threads (`core/parallel.py`), so `apply` must not keep state between frames.
+- **Render** (`rendering/pipeline.py`): `build_effect` (`rendering/effects/factory.py`) picks `BlurEffect`, or `InpaintEffect` alone for `hybrid` mode. In `hybrid` the background under the text comes from a frame next to the cue (`effects/references.py`, kept as JPEG crops) wherever the scene is still the same; TELEA plus the band blur is the fallback, per pixel (`effects/composition.py`). Do not stack them: `InpaintEffect` blurs its own band, and a full-ROI blur would smear the reconstructed background. Both effects spread beyond the text zone: `blur_reach` and `hybrid_reach` in `rendering/geometry.py` say how far, and `effectReach` in the frontend mirrors them for the outline. The preview is always drawn by the server with the render's code, and gets the cue's times to build the same text mask (`cue_work_area`). `rendering/cue_frames.py` says which frames a cue covers, for both effects. Frames go through `VideoWriter`: NVENC through PyAV if its wheel has it, otherwise piped to the system ffmpeg's `h264_nvenc`, with libx264 as the last fallback. Then `FFmpegTranscoder` copies every audio track (AAC only if the container refuses the codec) and restores aspect ratio. Variable frame rate frames are piped as NUT, because raw video has no timestamps. WebM sources render to MKV. Effects run in threads (`core/parallel.py`), so `apply` must not keep state between frames.
 - **Deep color** (`rendering/deep_color.py`): sources above 8 bits render to 10-bit HEVC. Effects still see 8-bit BGR; only the pixels they change are written back to the 10-bit planes. NVENC in ffmpeg before 8 drops HDR10 metadata, so the writer inserts the SEI itself.
 - Paddle GPU memory is released before rendering.
 
@@ -86,7 +86,9 @@ To add a job kind, update `TASKS` in `worker.py`, `job_kind`, and `bindActiveJob
 
 Jobs read the source in place (`StorageManager.source_path`) and write into `work_dir()`, inside `uploads/.temp`. `publish` is a rename on the same volume, so an unfinished render is never visible.
 
-Client-supplied names pass `validate_filename`, which rejects paths with HTTP 400, and `StorageManager` refuses to leave its directory. `cleanup_loop` deletes files unused for `FILE_RETENTION_DAYS`, except those with a `pending_jobs:{file}` key; starting a job refreshes a file's age.
+The names of Redis keys and their lifetimes are in `core/jobs.py`.
+
+Client-supplied names pass `validate_filename`, which rejects paths with HTTP 400, and `StorageManager` refuses to leave its directory. `cleanup_loop` (`core/cleanup.py`) deletes files unused for `FILE_RETENTION_DAYS`, except those with a `pending_jobs:{file}` key; starting a job refreshes a file's age.
 
 ### Frontend
 
@@ -94,10 +96,10 @@ Video frames are decoded in the browser by `features/editor/lib/frameDecoder.ts`
 
 React 19, Zustand, TanStack Query, Tailwind 4. `src/features/<domain>/` holds `components/`, `hooks/`, `queries/`, and `mutations/`, and `src/shared/` holds the API client, utilities, and UI. Stores in `src/store/` are split by domain; `processingStore` owns subtitles, undo/redo, and job state.
 
-- The layout is one side panel per stage (`store/workspace.ts`: `ocr`, `edit`, `blur`) next to the shared frame and timeline. A stage's main action, its progress and its result all live in the panel footer.
+- The layout is one side panel per stage (`store/workspace.ts`: `ocr`, `edit`, `blur`) next to the shared frame and timeline. A stage's main action, its progress and its result all live in the panel footer. Jobs are started through `hooks/useStartJob.ts` and stopped through `hooks/useStopJob.ts`, whatever their kind.
 - The current frame in `videoStore` is the source of truth for playback; `usePlayer` moves it while playing and pauses when anything else changes it.
 - Cues with confidence below `REVIEW_CONF` (`shared/lib/cues.ts`) are offered for review. It must stay above the OCR threshold, which has already dropped everything lower.
 - UI strings go through i18n. `ru.ts` is typed as `TranslationDict` from `en.ts`, so add every key to both locales.
 - API URLs are same-origin by default, through the Vite proxy in dev and nginx in Docker (`VITE_API_URL` overrides this).
 - Vitest runs in the `node` environment and only picks up `src/**/*.test.ts`, so `.test.tsx` files will not run.
-- New WebSocket paths outside `/ws/` and `/api/video/ws/stream/` need an nginx upgrade block. The 4 GB upload limit is set in both `nginx.conf` and `MAX_UPLOAD_SIZE`, so change them together.
+- New WebSocket paths outside `/ws/` need an nginx upgrade block. The 4 GB upload limit is set in both `nginx.conf` and `MAX_UPLOAD_SIZE`, so change them together.

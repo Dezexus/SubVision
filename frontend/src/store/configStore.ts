@@ -9,11 +9,10 @@ interface ConfigState {
   applyDefaults: (defaults: OcrSettings) => void;
 }
 
-export const defaultConfig: OcrSettings = {
-  preset: '⚖️ Balance',
+const defaultConfig: OcrSettings = {
   languages: 'en',
   step: 3,
-  conf_threshold: 85,
+  min_conf: 85,
   smart_skip: true,
   motion_mse_thresh: 22,
   gap_tolerance: 3,

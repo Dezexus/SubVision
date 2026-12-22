@@ -63,7 +63,10 @@ select = [
     "E",
     "F",
     "W",
-    "B"
+    "B",
+    "UP",
+    "SIM",
+    "RUF059",
 ]
 ignore = [
     "B008",

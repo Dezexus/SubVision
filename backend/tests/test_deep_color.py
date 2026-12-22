@@ -126,7 +126,7 @@ async def test_ten_bit_render_keeps_depth_outside_the_zone(tmp_path):
     assert len(before) == len(after) == 120
     luma = [np.abs(after[i].planes[0].astype(int) - before[i].planes[0]) for i in (10, 90)]
     # The cue is on frame 90 but not on frame 10.
-    x, y, w, h = calculate_text_roi("Hello there", 320, 180, {"y": 120, "font_size": 30})
+    x, y, w, h = calculate_text_roi("Hello there", 320, 180, BlurSettings(y=120, font_size=30))
     zone = [d[y : y + h, x : x + w].mean() for d in luma]
     assert zone[1] > 5 * zone[0]
     # The blur fades out over the feather above the zone.

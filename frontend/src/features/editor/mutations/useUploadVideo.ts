@@ -8,6 +8,7 @@ import { api } from '../../../shared/api';
 import { getApiErrorMessage } from '../../../shared/lib/errors';
 import { useUIStore } from '../../../store/uiStore';
 import type { LibraryFile } from '../../../types';
+import { setWorkspaceMode } from '../../../store/workspace';
 import { translate } from '../../../i18n';
 import { clearFrameCache } from '../hooks/useVideoFrame';
 import { formatExtensions, useVideoExtensions } from '../queries/useAllowedExtensionsQuery';
@@ -50,6 +51,7 @@ export function useUploadVideo() {
       resetBlur();
       // Regions and track names belong to the previous video.
       useVideoStore.getState().resetTracks();
+      setWorkspaceMode('ocr');
       clearFrameCache();
       // Nothing is uploaded from the folder, so there is only the processing stage.
       setUploadProgress(isUpload ? 0 : 100);

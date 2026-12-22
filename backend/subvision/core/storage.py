@@ -4,8 +4,10 @@ import logging
 import asyncio
 import tempfile
 import time
-from contextlib import contextmanager
-from typing import Dict, Iterator
+from contextlib import contextmanager, suppress
+from collections.abc import Iterator
+
+from subvision.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -13,10 +15,10 @@ logger = logging.getLogger(__name__)
 class StorageManager:
     """Local filesystem storage with concurrent chunk upload protection."""
 
-    def __init__(self, upload_dir: str = "uploads") -> None:
+    def __init__(self, upload_dir: str) -> None:
         self.upload_dir = upload_dir
         self.temp_dir = os.path.join(upload_dir, ".temp")
-        self._locks: Dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
         os.makedirs(self.upload_dir, exist_ok=True)
         os.makedirs(self.temp_dir, exist_ok=True)
 
@@ -130,10 +132,23 @@ class StorageManager:
 
     def touch(self, filename: str) -> None:
         """Mark a stored file as used now; retention counts from its last use."""
-        try:
+        with suppress(FileNotFoundError):
             os.utime(self._inside(self.upload_dir, filename))
-        except FileNotFoundError:
-            pass
+
+    def remove_stale_temp(self, max_age_sec: float) -> None:
+        """Delete partial uploads and leftover work directories unused for longer than max_age_sec."""
+        cutoff = time.time() - max_age_sec
+        with os.scandir(self.temp_dir) as entries:
+            for entry in entries:
+                try:
+                    if entry.stat().st_mtime >= cutoff:
+                        continue
+                    if entry.is_dir():
+                        shutil.rmtree(entry.path, ignore_errors=True)
+                    else:
+                        os.remove(entry.path)
+                except OSError as e:
+                    logger.debug("Cleanup skip for %s: %s", entry.path, e)
 
     def list_expired(self, max_age_sec: float) -> list[str]:
         """Stored files (no directories or dotfiles) unused for longer than max_age_sec."""
@@ -142,4 +157,4 @@ class StorageManager:
             return sorted(e.name for e in entries if e.is_file(follow_symlinks=False) and not e.name.startswith(".") and e.stat().st_mtime < cutoff)
 
 
-storage_manager = StorageManager()
+storage_manager = StorageManager(settings.cache_dir)

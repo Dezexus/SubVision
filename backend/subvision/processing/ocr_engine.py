@@ -59,7 +59,7 @@ class PaddleWrapper:
             if paddle.is_compiled_with_cuda():
                 return "gpu"
         except Exception as e:
-            logging.warning("Failed to detect Paddle CUDA support, falling back to CPU: %s", e)
+            logger.warning("Failed to detect Paddle CUDA support, falling back to CPU: %s", e)
         return "cpu"
 
     def _predict_one(self, frame: np.ndarray) -> Any:

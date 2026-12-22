@@ -3,6 +3,7 @@ import { getClientId, MAX_TRACKS } from '../shared/lib';
 import { api } from '../shared/api';
 import { useProcessingStore } from './processingStore';
 import { useBlurStore } from './blurStore';
+import { setWorkspaceMode } from './workspace';
 import type { Roi, VideoMetadata } from '../types';
 
 const EMPTY_ROI: Roi = [0, 0, 0, 0];
@@ -34,7 +35,6 @@ interface VideoState {
   metadata: VideoMetadata | null;
   clientId: string;
 
-  isPreviewMode: boolean;
   previewVolume: number;
   currentFrameIndex: number;
   /** One ROI per subtitle track; index = track. */
@@ -53,7 +53,6 @@ interface VideoState {
   setFile: (file: File | null) => void;
   setMetadata: (metadata: VideoMetadata | null) => void;
 
-  setPreviewMode: (mode: boolean) => void;
   setPreviewVolume: (vol: number) => void;
   setCurrentFrame: (frame: number | ((prev: number) => number)) => void;
   /** Set the ROI of a track, the active one by default. */
@@ -83,7 +82,6 @@ export const useVideoStore = create<VideoState>()((set, get) => ({
   metadata: null,
   clientId: '',
 
-  isPreviewMode: false,
   previewVolume: 0.5,
   currentFrameIndex: 0,
   rois: [EMPTY_ROI],
@@ -126,7 +124,6 @@ export const useVideoStore = create<VideoState>()((set, get) => ({
     set({ metadata, ...(metadata ? { filename: metadata.filename } : {}) });
   },
 
-  setPreviewMode: (isPreviewMode) => set({ isPreviewMode }),
   setPreviewVolume: (previewVolume) => set({ previewVolume }),
 
   setCurrentFrame: (frame) => set((state) => ({
@@ -174,12 +171,12 @@ export const useVideoStore = create<VideoState>()((set, get) => ({
       file: null,
       filename: null,
       metadata: null,
-      isPreviewMode: false,
       currentFrameIndex: 0,
       rois: [EMPTY_ROI],
       trackNames: [],
       activeTrack: 0,
     });
+    setWorkspaceMode('ocr');
     storeVideoState(null);
   },
 

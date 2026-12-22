@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from fastapi import WebSocketDisconnect
 
-from subvision.main import websocket_endpoint
+from subvision.api.routers.events import websocket_endpoint
 
 
 class FakePubSub:

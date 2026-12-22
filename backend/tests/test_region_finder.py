@@ -95,7 +95,7 @@ def test_run_reads_reduced_frames_and_reports_stored_pixels(monkeypatch, width):
     monkeypatch.setattr(region_finder, "extract_frame_cv2", lambda _path, index, dar: (np.full((height, width, 3), index // 37 % 251, np.uint8), width))
 
     found = region_finder.run_region_finder("v.mp4", {}, Quiet(), Quiet())
-    x, y, w, h = found["region"]
+    _, y, _, h = found["region"]
     scale = width / 1280
     assert y <= 640 * scale and y + h >= 670 * scale and h < 80 * scale
     assert 0 <= found["frame"] < 3000 and shown

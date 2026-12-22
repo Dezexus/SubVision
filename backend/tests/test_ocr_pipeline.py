@@ -1,18 +1,18 @@
 import numpy as np
 import pytest
 
+from subvision.api.schemas import ProcessConfig
 from subvision.core.timeline import Timeline
-from subvision.processing.presets import resolve_config, get_preset_config
-from subvision.processing.filters import ImagePipeline
+from subvision.processing.presets import resolve_config
+from subvision.processing.image_pipeline import ImagePipeline
 from subvision.processing.aggregator import SubtitleAggregator, SubtitleEvent
 
 
 def test_resolve_config_overrides():
     config = resolve_config(
         {
-            "preset": "⚖️ Balance",
             "step": 3,
-            "conf_threshold": 90,
+            "min_conf": 90,
             "smart_skip": False,
             "motion_mse_thresh": 25,
         }
@@ -23,15 +23,18 @@ def test_resolve_config_overrides():
     assert config["motion_mse_thresh"] == 25.0
 
 
-def test_balance_preset_defaults():
-    config = get_preset_config("⚖️ Balance")
+async def test_confidence_chosen_over_the_server_defaults_reaches_the_pipeline(client):
+    defaults = (await client.get("/api/process/process-defaults")).json()
+    request = ProcessConfig(**{**defaults, "min_conf": 60}, filename="v.mp4", client_id="c")
+    assert defaults["min_conf"] == 85
+    assert resolve_config(request.model_dump(mode="json"))["min_conf"] == 60
+
+
+def test_ocr_defaults():
+    config = resolve_config({"step": None})
     assert config["step"] == 3
     assert config["gap_tolerance"] == 3
     assert config["motion_mse_thresh"] == 22.0
-
-
-def test_legacy_mixed_alias_maps_to_balance():
-    assert get_preset_config("🎬 Mixed") == get_preset_config("⚖️ Balance")
 
 
 def test_image_pipeline_smart_skip_off():
@@ -132,7 +135,6 @@ def test_aggregator_abuts_one_sample_residual_keeps_pauses():
     assert agg2.srt_data[1]["start"] - agg2.srt_data[0]["end"] == pytest.approx(0.1, abs=0.02)
 
 
-
 def test_smart_skip_reuses_result_without_ocr(monkeypatch):
     from subvision.processing.pipeline import run_ocr_pipeline
 
@@ -159,9 +161,6 @@ def test_smart_skip_reuses_result_without_ocr(monkeypatch):
             return [[]]
 
     class Reporter:
-        def set_total(self, total):
-            pass
-
         def progress(self, *args):
             pass
 
@@ -188,7 +187,7 @@ def test_smart_skip_reuses_result_without_ocr(monkeypatch):
 
     result = run_ocr_pipeline(
         "unused.mp4",
-        {"preset": "⚖️ Balance", "smart_skip": True, "step": 1},
+        {"smart_skip": True, "step": 1},
         Reporter(),
         Cancellation(),
     )
@@ -240,7 +239,7 @@ def test_failed_inference_is_not_repeated_by_smart_skip(monkeypatch):
 
     items = run_ocr_pipeline(
         "unused.mp4",
-        {"preset": "⚖️ Balance", "smart_skip": True, "step": 1},
+        {"smart_skip": True, "step": 1},
         Quiet(),
         Cancellation(),
     )
@@ -255,9 +254,8 @@ def test_text_matches_cue_and_edge_search():
     from subvision.processing.edge_refine import (
         text_matches_cue,
         refine_edge_from_presence,
-        collect_refine_frames,
-        snap_abutting,
     )
+    from subvision.processing.timing import snap_abutting
 
     assert text_matches_cue("Hello world", "Hello world")
     assert text_matches_cue("Hello wrld", "Hello world")
@@ -270,14 +268,6 @@ def test_text_matches_cue_and_edge_search():
         presence[i] = True
     assert refine_edge_from_presence(presence, 3, window_frames=5, total_frames=20, find_start=True) == 5
     assert refine_edge_from_presence(presence, 14, window_frames=5, total_frames=20, find_start=False) == 11
-
-    frames = collect_refine_frames(
-        [{"start": 1.0, "end": 2.0, "text": "A"}],
-        fps=10.0,
-        total_frames=100,
-        window_frames=2,
-    )
-    assert 8 in frames and 10 in frames and 20 in frames and 22 in frames
 
     items = [
         {"id": 1, "start": 1.0, "end": 1.5, "text": "A", "conf": 1.0},

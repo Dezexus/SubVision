@@ -2,11 +2,12 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import { api } from '../../../shared/api';
 import { trackOf } from '../../../shared/lib';
+import { BlobUrlCache } from '../../../shared/lib/blobUrlCache';
 import { settingsForTrack, type TrackSettingsSource } from '../../../store/blurStore';
 import type { VideoMetadata, BlurSettings, Roi, SubtitleItem } from '../../../types';
 
 const MAX_BLUR_CACHE = 30;
-const blurCache = new Map<string, string>();
+const blurCache = new BlobUrlCache(MAX_BLUR_CACHE);
 
 interface PreviewCue {
   text: string;
@@ -55,7 +56,6 @@ export const useBlurPreview = (
   );
 
   useEffect(() => {
-    blurCache.forEach(url => URL.revokeObjectURL(url));
     blurCache.clear();
   }, [metadata?.filename]);
 
@@ -74,11 +74,9 @@ export const useBlurPreview = (
     const cues: PreviewCue[] = JSON.parse(cuesKey);
     const cacheKey = `${metadata.filename}_${currentFrameIndex}_${cuesKey}`;
 
-    if (blurCache.has(cacheKey)) {
-      const url = blurCache.get(cacheKey)!;
-      blurCache.delete(cacheKey);
-      blurCache.set(cacheKey, url);
-      setBlurPreviewUrl(url);
+    const cached = blurCache.get(cacheKey);
+    if (cached) {
+      setBlurPreviewUrl(cached);
       setIsPreviewUpdating(false);
       return;
     }
@@ -99,14 +97,6 @@ export const useBlurPreview = (
         }, abortController.signal);
 
         if (isActive) {
-          if (blurCache.size >= MAX_BLUR_CACHE) {
-            const firstKey = blurCache.keys().next().value;
-            if (firstKey) {
-              const oldUrl = blurCache.get(firstKey);
-              if (oldUrl) URL.revokeObjectURL(oldUrl);
-              blurCache.delete(firstKey);
-            }
-          }
           blurCache.set(cacheKey, url);
           setBlurPreviewUrl(url);
         } else {

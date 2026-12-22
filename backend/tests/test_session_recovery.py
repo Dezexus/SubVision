@@ -22,12 +22,8 @@ async def test_status_prefers_active_job_over_stale_finish():
     redis.get = AsyncMock(
         side_effect=lambda key: {
             "active_job:c1": b"blur_c1_aaaaaaaa",
-            "job_status:blur_c1_aaaaaaaa": json.dumps(
-                {"type": "progress", "current": 3, "total": 10, "job_id": "blur_c1_aaaaaaaa"}
-            ).encode(),
-            "job_meta:blur_c1_aaaaaaaa": json.dumps(
-                {"filename": "ep1.mp4", "kind": "blur", "job_id": "blur_c1_aaaaaaaa"}
-            ).encode(),
+            "job_status:blur_c1_aaaaaaaa": json.dumps({"type": "progress", "current": 3, "total": 10, "job_id": "blur_c1_aaaaaaaa"}).encode(),
+            "job_meta:blur_c1_aaaaaaaa": json.dumps({"filename": "ep1.mp4", "kind": "blur", "job_id": "blur_c1_aaaaaaaa"}).encode(),
         }.get(key)
     )
     res = await get_session_status("c1", _Request(redis))
@@ -43,12 +39,8 @@ async def test_status_idle_returns_last_finish():
     redis.get = AsyncMock(
         side_effect=lambda key: {
             "active_job:c1": None,
-            "client_last_state:c1": json.dumps(
-                {"type": "finish", "success": True, "job_id": "ocr_c1_bbbbbbbb", "subtitles": []}
-            ).encode(),
-            "job_meta:ocr_c1_bbbbbbbb": json.dumps(
-                {"filename": "ep1.mp4", "kind": "ocr"}
-            ).encode(),
+            "client_last_state:c1": json.dumps({"type": "finish", "success": True, "job_id": "ocr_c1_bbbbbbbb", "subtitles": []}).encode(),
+            "job_meta:ocr_c1_bbbbbbbb": json.dumps({"filename": "ep1.mp4", "kind": "ocr"}).encode(),
         }.get(key)
     )
     res = await get_session_status("c1", _Request(redis))

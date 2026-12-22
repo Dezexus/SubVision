@@ -1,11 +1,13 @@
 """Regression tests for render failure propagation and diagnostics."""
 
 import sys
+import time
 
 import pytest
 
+from subvision.core.exceptions import TaskCancelledError
 from subvision.rendering.transcoder import FFmpegTranscoder
-from subvision.rendering.video_writer import AsyncVideoWriter
+from subvision.rendering.video_writer import VideoWriter
 
 
 def test_video_writer_close_propagates_flush_error():
@@ -19,7 +21,7 @@ def test_video_writer_close_propagates_flush_error():
         def close(self):
             self.closed = True
 
-    writer = object.__new__(AsyncVideoWriter)
+    writer = object.__new__(VideoWriter)
     writer._closed = False
     writer._proc = None
     writer.stream = FailingStream()
@@ -57,10 +59,10 @@ def test_ffmpeg_writer_close_reports_encoder_failure():
 
     import tempfile
 
-    writer = object.__new__(AsyncVideoWriter)
+    writer = object.__new__(VideoWriter)
     writer._closed = False
     writer._proc = Proc()
-    writer._stderr = tempfile.TemporaryFile()
+    writer._stderr = tempfile.TemporaryFile()  # noqa: SIM115 - the writer closes it
     writer._stderr.write(b"No NVENC capable devices found")
 
     with pytest.raises(RuntimeError, match="No NVENC capable devices found"):
@@ -81,3 +83,14 @@ async def test_transcoder_error_contains_process_stderr():
     message = str(exc_info.value)
     assert "code 7" in message
     assert "diagnostic boom" in message
+
+
+async def test_cancelled_transcoder_stops_its_process():
+    class Cancelled:
+        def is_cancelled_sync(self):
+            return True
+
+    started = time.monotonic()
+    with pytest.raises(TaskCancelledError):
+        await FFmpegTranscoder.run_cmd([sys.executable, "-c", "import time; time.sleep(30)"], Cancelled())
+    assert time.monotonic() - started < 10

@@ -40,13 +40,10 @@ export type Roi = [number, number, number, number];
 export interface ProcessConfig {
   filename: string;
   client_id: string;
-  roi: Roi;
-  /** One ROI per subtitle track; overrides `roi` on the backend. */
-  rois?: Roi[];
-  preset: string;
+  /** One ROI per subtitle track. */
+  rois: Roi[];
   languages: string;
   step?: number;
-  conf_threshold?: number;
   min_conf?: number;
   smart_skip?: boolean;
   motion_mse_thresh?: number;
@@ -54,7 +51,7 @@ export interface ProcessConfig {
 }
 
 /** OCR settings in configStore (without session/video fields). */
-export type OcrSettings = Omit<ProcessConfig, 'filename' | 'client_id' | 'roi' | 'rois'>;
+export type OcrSettings = Omit<ProcessConfig, 'filename' | 'client_id' | 'rois'>;
 
 export interface BlurSettings {
   mode: 'blur' | 'hybrid';
@@ -72,7 +69,6 @@ export interface BlurSettings {
   feather: number;
   width_multiplier: number;
   height_multiplier?: number;
-  encoder: string;
   /** Output quality, the same for every track; missing means normal. */
   quality?: 'normal' | 'high' | 'max';
 }

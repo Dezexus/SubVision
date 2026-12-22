@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
+from subvision.core.cancellation import raise_if_cancelled
+from subvision.processing.image_pipeline import ImagePipeline
+from subvision.processing.interfaces import CancellationToken, OCREngine
 from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper
+from subvision.processing.timing import ABUT_GAP_MAX, SubtitleItem, snap_abutting_by_track
 from subvision.processing.text_utils import is_similar, normalize_text
 from subvision.processing.video_reader import VideoProvider
 
 logger = logging.getLogger(__name__)
-
-SubtitleItem = dict[str, Any]
-PresenceFn = Callable[[str, str], bool]
 
 
 def text_matches_cue(ocr_text: str, cue_text: str, threshold: float = 0.55) -> bool:
@@ -38,26 +40,6 @@ def _time_to_frame(t: float, fps: float) -> int:
 
 def _frame_to_time(frame_idx: int, fps: float) -> float:
     return float(frame_idx) / fps if fps > 0 else 0.0
-
-
-def collect_refine_frames(
-    items: list[SubtitleItem],
-    fps: float,
-    total_frames: int,
-    window_frames: int,
-) -> set[int]:
-    """Frame indices needed to refine all cue start/end edges."""
-    needed: set[int] = set()
-    total = max(1, int(total_frames))
-    win = max(1, int(window_frames))
-    for item in items:
-        s = _time_to_frame(item["start"], fps)
-        e = _time_to_frame(item["end"], fps)
-        for f in range(max(0, s - win), min(total, s + win + 1)):
-            needed.add(f)
-        for f in range(max(0, e - win), min(total, e + win + 1)):
-            needed.add(f)
-    return needed
 
 
 def refine_edge_from_presence(
@@ -88,35 +70,6 @@ def refine_edge_from_presence(
     return last if found else coarse_frame
 
 
-def snap_abutting(items: list[SubtitleItem], abut_gap_max: float = 0.08) -> None:
-    """Resolve overlaps and tiny gaps between neighbouring cues (in-place)."""
-    if len(items) < 2:
-        return
-    for i in range(1, len(items)):
-        prev, curr = items[i - 1], items[i]
-        gap = float(curr["start"]) - float(prev["end"])
-        if gap < 0:
-            boundary = (float(prev["end"]) + float(curr["start"])) / 2.0
-            prev["end"] = boundary
-            curr["start"] = boundary
-        elif gap <= abut_gap_max:
-            prev["end"] = curr["start"]
-        if float(prev["end"]) <= float(prev["start"]):
-            prev["end"] = float(prev["start"]) + 1.0 / 30.0
-        if float(curr["end"]) <= float(curr["start"]):
-            curr["end"] = float(curr["start"]) + 1.0 / 30.0
-
-
-def snap_abutting_by_track(items: list[SubtitleItem], abut_gap_max: float = 0.08) -> None:
-    """snap_abutting within each track; cues of different tracks may overlap freely."""
-    by_track: dict[int, list[SubtitleItem]] = {}
-    for item in items:
-        by_track.setdefault(int(item.get("track", 0)), []).append(item)
-    for group in by_track.values():
-        group.sort(key=lambda it: float(it["start"]))
-        snap_abutting(group, abut_gap_max=abut_gap_max)
-
-
 def _track_of(item: SubtitleItem) -> int:
     return int(item.get("track", 0))
 
@@ -124,14 +77,14 @@ def _track_of(item: SubtitleItem) -> int:
 def refine_subtitle_boundaries(
     items: list[SubtitleItem],
     video_path: str,
-    image_pipeline: Any | list[Any],
-    ocr_engine: Any,
+    pipelines: list[ImagePipeline],
+    ocr_engine: OCREngine,
     min_conf: float,
     fps: float,
     total_frames: int,
     window_frames: int,
-    abut_gap_max: float = 0.08,
-    cancellation: Any | None = None,
+    abut_gap_max: float = ABUT_GAP_MAX,
+    cancellation: CancellationToken | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     known_texts: dict[tuple[int, int], str] | None = None,
 ) -> list[SubtitleItem]:
@@ -139,18 +92,13 @@ def refine_subtitle_boundaries(
     Re-OCR every frame in a ±window around each coarse start/end and snap
     boundaries to the first/last frame where the cue text is present.
 
-    ``image_pipeline`` is one pipeline, or a list indexed by each item's
-    ``track``; all tracks are refined in a single pass over the video.
+    ``pipelines`` are indexed by each item's ``track``; all tracks are refined
+    in a single pass over the video.
 
     ``known_texts`` holds the text already recognised per (track, frame). Those
     frames are not OCRed again, and with nothing left to read the video pass is skipped.
     """
-    pipelines = image_pipeline if isinstance(image_pipeline, list) else [image_pipeline]
     if not items or fps <= 0:
-        return items
-
-    needed = collect_refine_frames(items, fps, total_frames, window_frames)
-    if not needed:
         return items
 
     # Each frame belongs only to a few nearby edges. Indexing those edges
@@ -164,6 +112,8 @@ def refine_subtitle_boundaries(
             hi = min(max(0, total_frames - 1), boundary + window_frames)
             for frame_idx in range(lo, hi + 1):
                 cues_by_frame.setdefault(frame_idx, []).append(i)
+    if not cues_by_frame:
+        return items
 
     presence_by_cue: list[dict[int, bool]] = [{} for _ in items]
     known = known_texts or {}
@@ -175,8 +125,8 @@ def refine_subtitle_boundaries(
 
     # OCR only the tracks that have an edge near a frame, and only where the text is not known yet.
     to_read: dict[int, list[int]] = {}
-    for frame_idx in needed:
-        for track in sorted({_track_of(items[i]) for i in cues_by_frame.get(frame_idx, [])}):
+    for frame_idx, cues in cues_by_frame.items():
+        for track in sorted({_track_of(items[i]) for i in cues}):
             if (track, frame_idx) in known:
                 note_text(frame_idx, track, known[(track, frame_idx)])
             else:
@@ -199,17 +149,15 @@ def refine_subtitle_boundaries(
         video = VideoProvider(video_path, step=1)
         try:
             for frame_idx, _timestamp, frame in video:
-                if cancellation is not None and getattr(cancellation, "is_cancelled_sync", lambda: False)():
-                    logger.info("Edge refine cancelled.")
-                    return items
+                if cancellation is not None:
+                    raise_if_cancelled(cancellation)
                 if frame_idx > last_frame:
                     break
                 if frame_idx not in to_read:
                     continue
 
                 for track in to_read[frame_idx]:
-                    pipeline = pipelines[track] if track < len(pipelines) else pipelines[0]
-                    roi = pipeline.crop_roi(frame)
+                    roi = pipelines[track].crop_roi(frame)
                     if roi is None:
                         note_text(frame_idx, track, "")
                     else:
@@ -238,5 +186,5 @@ def refine_subtitle_boundaries(
         item["end"] = _frame_to_time(e1 + 1, fps)
 
     snap_abutting_by_track(items, abut_gap_max=abut_gap_max)
-    logger.info("Edge refine done: read %d of %d frames for %d cues.", scanned, len(needed), len(items))
+    logger.info("Edge refine done: read %d of %d frames for %d cues.", scanned, len(cues_by_frame), len(items))
     return items

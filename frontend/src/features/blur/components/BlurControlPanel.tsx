@@ -27,7 +27,6 @@ export const BlurControlPanel = () => {
 
   const isProcessing = useProcessingStore((s) => s.isProcessing);
   const renderedVideoUrl = useProcessingStore((s) => s.renderedVideoUrl);
-  const updateProgress = useProcessingStore((s) => s.updateProgress);
   const subtitles = useProcessingStore((s) => s.subtitles);
 
   const trackState = useBlurStore(useShallow((s) => ({
@@ -52,7 +51,7 @@ export const BlurControlPanel = () => {
 
   const { data: defaultBlurSettings } = useDefaultBlurSettingsQuery();
   const { isPreviewUpdating } = useBlurPreview(metadata, trackState, subtitles, currentFrameIndex, setBlurPreviewUrl);
-  const { execute: startBlurRender } = useStartBlurRender();
+  const { execute: startBlurRender } = useStartBlurRender(metadata?.total_frames ?? 0);
 
   const videoHeight = metadata?.height || 1080;
   const videoWidth = metadata?.width || 1920;
@@ -111,8 +110,6 @@ export const BlurControlPanel = () => {
     : '';
 
   const handleRender = () => {
-    updateProgress(0, metadata.total_frames);
-    // A failure is shown by the mutation itself.
     startBlurRender({
       filename: metadata.filename,
       original_filename: metadata.original_filename || metadata.filename,
@@ -120,7 +117,7 @@ export const BlurControlPanel = () => {
       subtitles,
       blur_settings: settingsForTrack(trackState, 0),
       track_blur_settings: allTrackSettings(trackState, trackCount),
-    }).catch(() => {});
+    });
   };
 
   const handleReset = () => {

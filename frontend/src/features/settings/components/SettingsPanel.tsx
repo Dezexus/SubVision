@@ -67,19 +67,17 @@ export const SettingsPanel = () => {
   const start = () => {
     setConfirmRestart(false);
     if (missing >= 0) return;
-    // A failure is shown by the mutation itself.
-    startOcr({ ...config, filename: metadata.filename, client_id: clientId, roi: rois[0], rois }).catch(() => {});
+    startOcr({ ...config, filename: metadata.filename, client_id: clientId, rois });
   };
 
   const find = () => {
-    // A failure is shown by the mutation itself.
     findRegion({
       filename: metadata.filename,
       client_id: clientId,
       languages: config.languages,
       track: activeTrack,
       exclude: rois.filter((r, i) => i !== activeTrack && isSet(r)),
-    }).catch(() => {});
+    });
   };
 
   const goToEdit = () => {
@@ -161,8 +159,8 @@ export const SettingsPanel = () => {
           label={t('ocr.minConfidence')}
           min={50} max={100} step={1} suffix="%"
           disabled={isProcessing}
-          value={config.conf_threshold ?? 85}
-          onChange={(e) => setConfig({ conf_threshold: Number(e.target.value) })}
+          value={config.min_conf ?? 85}
+          onChange={(e) => setConfig({ min_conf: Number(e.target.value) })}
         />
         <div className="flex flex-col gap-2">
           <Slider

@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { api } from '../../../shared/api';
+import { BlobUrlCache } from '../../../shared/lib/blobUrlCache';
+import { getApiErrorMessage } from '../../../shared/lib/errors';
 import type { VideoMetadata } from '../../../types';
 import { useVideoStore } from '../../../store/videoStore';
 import { closeFrameDecoder, decodeFrame } from '../lib/frameDecoder';
@@ -8,10 +10,9 @@ import { useUIStore } from '../../../store/uiStore';
 import { translate } from '../../../i18n';
 
 const MAX_FRAME_CACHE = 50;
-const frameCache = new Map<string, string>();
+const frameCache = new BlobUrlCache(MAX_FRAME_CACHE);
 
 export const clearFrameCache = () => {
-  frameCache.forEach(url => URL.revokeObjectURL(url));
   frameCache.clear();
   closeFrameDecoder();
 };
@@ -50,11 +51,9 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
 
     const cacheKey = `${metadata.filename}_${currentFrameIndex}`;
 
-    if (frameCache.has(cacheKey)) {
-      const url = frameCache.get(cacheKey)!;
-      frameCache.delete(cacheKey);
-      frameCache.set(cacheKey, url);
-      setImgSrc(url);
+    const cached = frameCache.get(cacheKey);
+    if (cached) {
+      setImgSrc(cached);
       setReadyFrame(currentFrameIndex);
       setIsLoading(false);
       setError(null);
@@ -87,14 +86,6 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
       try {
         const url = await loadFrame(metadata, currentFrameIndex, abortController.signal);
         if (isActive && url) {
-          if (frameCache.size >= MAX_FRAME_CACHE) {
-            const firstKey = frameCache.keys().next().value;
-            if (firstKey) {
-              const oldUrl = frameCache.get(firstKey);
-              if (oldUrl) URL.revokeObjectURL(oldUrl);
-              frameCache.delete(firstKey);
-            }
-          }
           frameCache.set(cacheKey, url);
           setImgSrc(url);
           setReadyFrame(currentFrameIndex);
@@ -106,14 +97,12 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
         if (!isActive) return;
         if (abortController.signal.aborted || axios.isCancel(err)) return;
 
-        const typedErr = err as { response?: { status?: number; data?: { detail?: string } }; message?: string };
-        if (typedErr.response && typedErr.response.status === 404) {
+        if (axios.isAxiosError(err) && err.response?.status === 404) {
           videoExpiredRef.current = true;
           addToast(translate('toasts.videoExpired'), 'error');
           setError(translate('editor.videoUnavailable'));
         } else {
-          const msg = typedErr.response?.data?.detail || typedErr.message || translate('toasts.frameLoadFailed');
-          setError(msg);
+          setError(getApiErrorMessage(err, translate('toasts.frameLoadFailed')));
           console.error('Frame fetch error:', err);
         }
       } finally {

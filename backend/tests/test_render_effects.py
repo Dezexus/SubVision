@@ -1,28 +1,13 @@
 """Tests for render effect configuration."""
 
-from subvision.rendering.models import RenderTaskConfig
+import pytest
+
 from subvision.domain.models import BlurSettings
+from subvision.rendering.effects.blur import BlurEffect
+from subvision.rendering.effects.factory import build_effect
+from subvision.rendering.effects.inpainting import InpaintEffect
 
 
-def test_build_effects_hybrid_mode_no_full_blur():
-    config = RenderTaskConfig(
-        filename="v.mp4",
-        client_id="c1",
-        subtitles=[{"id": 1, "text": "Hello", "start": 0.0, "end": 1.0}],
-        blur_settings=BlurSettings(mode="hybrid"),
-    )
-    effects = config.build_effects()
-    assert len(effects) == 1
-    assert effects[0].__class__.__name__ == "InpaintEffect"
-
-
-def test_build_effects_blur_mode():
-    config = RenderTaskConfig(
-        filename="v.mp4",
-        client_id="c1",
-        subtitles=[{"id": 1, "text": "Hello", "start": 0.0, "end": 1.0}],
-        blur_settings=BlurSettings(mode="blur"),
-    )
-    effects = config.build_effects()
-    assert len(effects) == 1
-    assert effects[0].__class__.__name__ == "BlurEffect"
+@pytest.mark.parametrize("mode, effect", [("hybrid", InpaintEffect), ("blur", BlurEffect)])
+def test_each_mode_has_one_effect(mode, effect):
+    assert type(build_effect(BlurSettings(mode=mode))) is effect

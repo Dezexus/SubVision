@@ -7,7 +7,7 @@ would kill it again.
 
 import json
 import sys
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple
 
 import redis
 import redis.asyncio as aioredis
@@ -37,7 +37,7 @@ async def enqueue_job(redis_conn: aioredis.Redis, task: str, job_id: str, config
     await redis_conn.lpush(QUEUE_KEY, json.dumps({"job_id": job_id, "task": task, "config": config}))
 
 
-async def take_job(redis_conn: aioredis.Redis, timeout: float) -> Optional[QueuedJob]:
+async def take_job(redis_conn: aioredis.Redis, timeout: float) -> QueuedJob | None:
     """Oldest queued job, now marked as running, or None if none came within ``timeout`` seconds."""
     raw = await redis_conn.blmove(QUEUE_KEY, RUNNING_KEY, timeout, "RIGHT", "LEFT")
     return _parse(raw) if raw else None

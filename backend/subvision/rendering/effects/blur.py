@@ -1,11 +1,13 @@
 import functools
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import cv2
 import numpy as np
 
-from subvision.rendering.geometry import calculate_text_roi, effect_reach, expand_roi
+from subvision.domain.models import BlurSettings
+from subvision.rendering.cue_frames import covered_frames
+from subvision.rendering.geometry import Roi, blur_reach, calculate_text_roi, expand_roi
 
 logger = logging.getLogger(__name__)
 
@@ -26,18 +28,18 @@ def _feather_mask(width: int, height: int, ox: int, oy: int, bw: int, bh: int, f
     return mask
 
 
-def apply_blur_to_frame(frame: np.ndarray, roi: Tuple[int, int, int, int], settings: Dict[str, Any]) -> np.ndarray:
+def apply_blur_to_frame(frame: np.ndarray, roi: Roi, settings: BlurSettings) -> np.ndarray:
     """Blur the text zone in place.
 
     On the CPU on purpose: the zone is small, so uploading and downloading the
     whole frame costs more than the blur itself.
     """
     _, _, bw, bh = roi
-    sigma = int(settings.get("sigma", 15))
+    sigma = settings.sigma
     if bw <= 0 or bh <= 0 or sigma <= 0:
         return frame
 
-    feather, _ = effect_reach({**settings, "mode": "blur"})
+    feather = blur_reach(settings)
     (x, y, w, h), (ox, oy) = expand_roi(roi, feather, feather, frame.shape[1], frame.shape[0])
     original = frame[y : y + h, x : x + w]
     k_size = sigma * 2 + 1
@@ -54,9 +56,9 @@ def apply_blur_to_frame(frame: np.ndarray, roi: Tuple[int, int, int, int], setti
 class BlurEffect:
     """Applies temporal blur regions across frames."""
 
-    def __init__(self, blur_settings: Dict[str, Any]) -> None:
+    def __init__(self, blur_settings: BlurSettings) -> None:
         self.blur_settings = blur_settings
-        self.frame_blur_map: Dict[int, List[Tuple[int, int, int, int]]] = {}
+        self.frame_blur_map: dict[int, list[Roi]] = {}
 
     def prepare(
         self,
@@ -69,33 +71,21 @@ class BlurEffect:
     ) -> None:
         """Pre-calculate blur zones."""
         self.frame_blur_map.clear()
-        blur_dict = self.blur_settings
         roi_count = 0
         for sub in subtitles:
             text = sub.get("text", "").strip()
             if not text:
                 continue
-            text_roi = calculate_text_roi(text, width, height, blur_dict, sub.get("box"))
+            text_roi = calculate_text_roi(text, width, height, self.blur_settings, sub.get("box"))
             if text_roi[2] <= 0 or text_roi[3] <= 0:
                 continue
-            start_f = max(0, int(sub["start"] * fps) - 1)
-            end_f = min(total_frames + 5, int(sub["end"] * fps) + 1)
-            for f_idx in range(start_f, end_f):
-                if f_idx not in self.frame_blur_map:
-                    self.frame_blur_map[f_idx] = []
-                self.frame_blur_map[f_idx].append(text_roi)
+            for f_idx in covered_frames(sub, fps, total_frames):
+                self.frame_blur_map.setdefault(f_idx, []).append(text_roi)
                 roi_count += 1
         logger.info("BlurEffect prepared: %d frame-region entries", roi_count)
 
     def apply(self, frame: np.ndarray, frame_index: int) -> np.ndarray:
         """Apply effects for the given frame index."""
-        if frame_index not in self.frame_blur_map:
-            return frame
-
-        for text_roi in self.frame_blur_map[frame_index]:
+        for text_roi in self.frame_blur_map.get(frame_index, ()):
             frame = apply_blur_to_frame(frame, text_roi, self.blur_settings)
         return frame
-
-    def get_debug_info(self) -> Dict[str, Any]:
-        """Return debug metadata."""
-        return {"blur_regions": len(self.frame_blur_map)}

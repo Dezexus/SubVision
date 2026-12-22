@@ -12,8 +12,7 @@ from typing import Any
 
 import cv2
 
-from subvision.core.cancellation import CancellationToken
-from subvision.core.exceptions import TaskCancelledError
+from subvision.core.cancellation import CancellationToken, raise_if_cancelled
 from subvision.core.video_io import extract_frame_cv2, get_video_metadata
 from subvision.processing.aggregator import Box, union_box
 from subvision.processing.interfaces import OCRReporter
@@ -226,8 +225,7 @@ def run_region_finder(video_path: str, params: dict[str, Any], reporter: OCRRepo
 
     lines: list[Line] = []
     for start in range(0, len(frames), OCR_BATCH):
-        if cancellation.is_cancelled_sync():
-            raise TaskCancelledError("Job cancelled by user.")
+        raise_if_cancelled(cancellation)
         reporter.progress(start, len(frames), "...")
         batch: list[tuple[int, Any]] = []
         for sample in range(start, min(start + OCR_BATCH, len(frames))):

@@ -110,8 +110,8 @@ export function calculateTextRect(
   return { x: finalX, y: finalY, w: finalW, h: finalH };
 }
 
-/** Mirrors backend effect_reach: how far the effect spreads beyond the zone. */
-export function effectReach(settings: Pick<BlurSettings, 'mode' | 'feather' | 'font_size'>): { x: number; y: number } {
+/** Mirrors backend blur_reach and hybrid_reach: how far the effect spreads beyond the zone. */
+function effectReach(settings: Pick<BlurSettings, 'mode' | 'feather' | 'font_size'>): { x: number; y: number } {
   if (settings.mode === 'blur') return { x: settings.feather, y: settings.feather };
   return {
     x: Math.max(12, Math.floor(settings.font_size * 0.5)),

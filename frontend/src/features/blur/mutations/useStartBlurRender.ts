@@ -1,41 +1,16 @@
-import { useMutation } from '@tanstack/react-query';
+import { useStartJob } from '../../../hooks/useStartJob';
 import { api } from '../../../shared/api';
-import { getApiErrorMessage } from '../../../shared/lib/errors';
 import { useProcessingStore } from '../../../store/processingStore';
-import { useUIStore } from '../../../store/uiStore';
 import type { RenderConfig } from '../../../types';
-import { translate } from '../../../i18n';
 
-/**
- * Mutation hook for starting the smart blur rendering process.
- */
-export function useStartBlurRender() {
-  const setProcessing = useProcessingStore((s) => s.setProcessing);
-  const setActiveBlurJobId = useProcessingStore((s) => s.setActiveBlurJobId);
-  const setActiveOcrJobId = useProcessingStore((s) => s.setActiveOcrJobId);
-  const setRenderedVideoUrl = useProcessingStore((s) => s.setRenderedVideoUrl);
-  const addToast = useUIStore((s) => s.addToast);
-
-  const mutation = useMutation({
-    mutationFn: async (config: RenderConfig) => {
-      return await api.renderBlurVideo(config);
-    },
-    onMutate: () => {
-      setProcessing(true);
-      setActiveOcrJobId(null);
-      // Drop the previous result so Stop stays available during the new render.
-      setRenderedVideoUrl(null);
-    },
-    onSuccess: (data) => {
-      setActiveBlurJobId(data.job_id);
-    },
-    onError: (err: unknown) => {
-      setProcessing(false);
-      setActiveBlurJobId(null);
-      const msg = getApiErrorMessage(err, translate('toasts.renderStartFailed'));
-      addToast(msg, 'error');
-    }
-  });
-
-  return { execute: mutation.mutateAsync };
-}
+/** Starts the render of the video without its subtitles. */
+export const useStartBlurRender = (totalFrames: number) => useStartJob<RenderConfig>({
+  request: api.renderBlurVideo,
+  failedKey: 'toasts.renderStartFailed',
+  onStart: () => {
+    const store = useProcessingStore.getState();
+    store.updateProgress(0, totalFrames);
+    // Drop the previous result so Stop stays available during the new render.
+    store.setRenderedVideoUrl(null);
+  },
+});
