@@ -308,14 +308,16 @@ async def _heartbeat(redis_conn: aioredis.Redis) -> None:
 
 async def main() -> None:
     logging.info("Worker starting up...")
-    stop = asyncio.Event()
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        asyncio.get_running_loop().add_signal_handler(signum, stop.set)
-
     redis_conn = aioredis.from_url(settings.redis_url)
     # Before the model loads: clients of a crashed worker are already waiting.
     await report_interrupted_jobs(redis_conn)
     await asyncio.to_thread(prewarm_ocr)
+
+    # After Paddle is loaded: it installs its own handlers, which kill the process at once.
+    stop = asyncio.Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(signum, stop.set)
+
     heartbeat = asyncio.create_task(_heartbeat(redis_conn))
     try:
         await work(redis_conn, stop)
