@@ -1,7 +1,8 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from subvision.core.jobs import (
+    ACTIVE_JOB_TTL_SEC,
     ack_client_last_state,
     cancel_job,
     clear_active_job_if_match,
@@ -19,18 +20,12 @@ def test_parse_client_id_from_job_id():
 async def test_cancel_job_sets_flag_and_cas_clears_active():
     redis_conn = AsyncMock()
     redis_conn.eval = AsyncMock(return_value=1)
-    pool = MagicMock()
 
-    with patch("subvision.core.jobs.Job") as job_cls:
-        job = AsyncMock()
-        job.abort = AsyncMock()
-        job_cls.return_value = job
+    await cancel_job(redis_conn, "ocr_client1_ab12cd34", "client1")
 
-        await cancel_job(pool, redis_conn, "ocr_client1_ab12cd34", "client1")
-
-    redis_conn.setex.assert_awaited_once_with("job:ocr_client1_ab12cd34:cancel", 3600, "1")
+    # As long as a job may wait in the queue.
+    redis_conn.setex.assert_awaited_once_with("job:ocr_client1_ab12cd34:cancel", ACTIVE_JOB_TTL_SEC, "1")
     redis_conn.eval.assert_awaited()
-    job.abort.assert_awaited_once()
 
 
 @pytest.mark.asyncio

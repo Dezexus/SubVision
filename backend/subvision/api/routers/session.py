@@ -1,6 +1,6 @@
 import json
 import logging
-from fastapi import APIRouter, Request, BackgroundTasks
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from subvision.core.jobs import (
@@ -85,16 +85,7 @@ async def ack_session_state(req: AckRequest, request: Request):
     return {"status": "acked" if cleared else "noop"}
 
 
-async def _cancel_in_background(pool, redis_conn, job_id: str, client_id: str):
-    """Execute cancellation logic reliably in the background."""
-    await cancel_job(pool, redis_conn, job_id, client_id)
-
-
 @router.post("/jobs/{job_id}/cancel")
-async def cancel_job_endpoint(
-    job_id: str, req: CancelRequest, request: Request, background_tasks: BackgroundTasks
-):
-    pool = request.app.state.arq_pool
-    redis_conn = request.app.state.redis
-    background_tasks.add_task(_cancel_in_background, pool, redis_conn, job_id, req.client_id)
+async def cancel_job_endpoint(job_id: str, req: CancelRequest, request: Request):
+    await cancel_job(request.app.state.redis, job_id, req.client_id)
     return {"status": "cancelling"}

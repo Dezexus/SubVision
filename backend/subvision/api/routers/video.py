@@ -14,10 +14,10 @@ from subvision.api.dependencies import get_video_path
 from subvision.api.websockets.manager import connection_manager
 from subvision.core.storage import storage_manager
 from subvision.core.config import settings
+from subvision.core.jobs import cancel_job
 from subvision.core.library import list_library, resolve_library_path
 from subvision.core.utils import validate_filename
 from subvision.core.constants import ALLOWED_VIDEO_EXTENSIONS
-from arq.jobs import Job
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -142,18 +142,8 @@ async def delete_video(filename: str, request: Request):
     redis_conn = request.app.state.redis
     pending_jobs_key = f"pending_jobs:{safe_filename}"
     job_ids = await redis_conn.smembers(pending_jobs_key)
-    pool = request.app.state.arq_pool
-    for jid_bytes in job_ids:
-        jid = jid_bytes.decode() if isinstance(jid_bytes, bytes) else jid_bytes
-        try:
-            job = Job(jid, pool)
-            await job.abort()
-        except Exception as e:
-            logger.warning(f"Could not abort job {jid}: {e}")
-        try:
-            await redis_conn.setex(f"job:{jid}:cancel", 3600, "1")
-        except Exception:
-            pass
+    for job_id in job_ids:
+        await cancel_job(redis_conn, job_id.decode())
     await redis_conn.delete(pending_jobs_key)
 
     success = await storage_manager.delete_file(safe_filename)

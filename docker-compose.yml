@@ -65,10 +65,12 @@ services:
               capabilities: [compute, utility, video]
     shm_size: '${SHM_SIZE:-2gb}'
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'arq worker' || exit 1"]
-      interval: 10s
-      timeout: 3s
+      test: ["CMD", "arq", "--check", "subvision.worker.WorkerSettings"]
+      interval: 30s
+      timeout: 15s
       retries: 3
+      # The first start downloads the OCR models.
+      start_period: 300s
 
   nginx:
     build:

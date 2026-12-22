@@ -2,7 +2,7 @@ import logging
 import uuid
 import json
 import asyncio
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request, BackgroundTasks
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from io import BytesIO
 import cv2
@@ -12,7 +12,7 @@ from subvision.api.schemas import ProcessConfig, RenderConfig, BlurPreviewConfig
 from subvision.api.dependencies import get_video_path
 from subvision.core.storage import storage_manager
 from subvision.core.utils import validate_filename
-from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, set_active_job
+from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, clear_active_job_if_match, set_active_job
 from subvision.rendering.blur_preview import generate_blur_preview
 from subvision.processing.subtitle_parser import parse_srt
 from subvision.processing.presets import get_all_presets, get_supported_languages, get_preset_config
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def _register_active_job(redis_conn, pool, client_id: str, job_id: str, filename: str) -> None:
+async def _register_active_job(redis_conn, client_id: str, job_id: str, filename: str) -> None:
     """Mark job active, store meta, cancel any previous active job for this client."""
     safe_filename = validate_filename(filename)
     pending_key = f"pending_jobs:{safe_filename}"
@@ -37,7 +37,21 @@ async def _register_active_job(redis_conn, pool, client_id: str, job_id: str, fi
     await redis_conn.setex(f"job_status:{job_id}", 86400, seed)
     if previous:
         logger.info("Replacing active job %s with %s for client %s", previous, job_id, client_id)
-        await cancel_job(pool, redis_conn, previous, client_id)
+        await cancel_job(redis_conn, previous, client_id)
+
+
+async def _start_job(request: Request, kind: str, task: str, config: BaseModel) -> dict[str, str]:
+    """Register a job and queue it, in that order: a job that fails at once must not be registered after its own cleanup."""
+    redis_conn = request.app.state.redis
+    job_id = f"{kind}_{config.client_id}_{uuid.uuid4().hex[:8]}"
+    await _register_active_job(redis_conn, config.client_id, job_id, config.filename)
+    try:
+        await request.app.state.arq_pool.enqueue_job(task, config.model_dump(), _job_id=job_id)
+    except Exception:
+        await clear_active_job_if_match(redis_conn, config.client_id, job_id)
+        await redis_conn.srem(f"pending_jobs:{config.filename}", job_id)
+        raise
+    return {"status": "queued", "job_id": job_id}
 
 
 class StopRequest(BaseModel):
@@ -81,30 +95,16 @@ async def start_process(config: ProcessConfig, request: Request):
     """Start OCR process."""
     validate_filename(config.filename)
     try:
-        pool = request.app.state.arq_pool
-        job_id = f"ocr_{config.client_id}_{uuid.uuid4().hex[:8]}"
-        await pool.enqueue_job("process_ocr_task", config.model_dump(), _job_id=job_id)
-
-        redis_conn = request.app.state.redis
-        await _register_active_job(redis_conn, pool, config.client_id, job_id, config.filename)
-
-        return {"status": "queued", "job_id": job_id}
+        return await _start_job(request, "ocr", "process_ocr_task", config)
     except Exception as e:
         logger.error(f"Failed to enqueue task: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def _cancel_in_background(pool, redis_conn, job_id: str):
-    """Cancel job safely in background."""
-    await cancel_job(pool, redis_conn, job_id)
-
-
 @router.post("/stop")
-async def stop_process(req: StopRequest, request: Request, background_tasks: BackgroundTasks):
+async def stop_process(req: StopRequest, request: Request):
     """Stop processing job."""
-    pool = request.app.state.arq_pool
-    redis_conn = request.app.state.redis
-    background_tasks.add_task(_cancel_in_background, pool, redis_conn, req.job_id)
+    await cancel_job(request.app.state.redis, req.job_id)
     return {"status": "stopping", "job_id": req.job_id}
 
 
@@ -158,14 +158,7 @@ async def render_blur_video(config: RenderConfig, request: Request):
     """Start render blur process."""
     validate_filename(config.filename)
     try:
-        pool = request.app.state.arq_pool
-        job_id = f"blur_{config.client_id}_{uuid.uuid4().hex[:8]}"
-        await pool.enqueue_job("render_blur_task", config.model_dump(), _job_id=job_id)
-
-        redis_conn = request.app.state.redis
-        await _register_active_job(redis_conn, pool, config.client_id, job_id, config.filename)
-
-        return {"status": "queued", "job_id": job_id}
+        return await _start_job(request, "blur", "render_blur_task", config)
     except Exception as e:
         logger.error(f"Failed to enqueue render task: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
