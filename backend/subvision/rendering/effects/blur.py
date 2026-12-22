@@ -5,7 +5,8 @@ from typing import Any
 import cv2
 import numpy as np
 
-from subvision.rendering.geometry import calculate_text_roi, effect_reach, expand_roi
+from subvision.domain.models import BlurSettings
+from subvision.rendering.geometry import blur_reach, calculate_text_roi, expand_roi
 
 logger = logging.getLogger(__name__)
 
@@ -26,18 +27,18 @@ def _feather_mask(width: int, height: int, ox: int, oy: int, bw: int, bh: int, f
     return mask
 
 
-def apply_blur_to_frame(frame: np.ndarray, roi: tuple[int, int, int, int], settings: dict[str, Any]) -> np.ndarray:
+def apply_blur_to_frame(frame: np.ndarray, roi: tuple[int, int, int, int], settings: BlurSettings) -> np.ndarray:
     """Blur the text zone in place.
 
     On the CPU on purpose: the zone is small, so uploading and downloading the
     whole frame costs more than the blur itself.
     """
     _, _, bw, bh = roi
-    sigma = int(settings.get("sigma", 15))
+    sigma = settings.sigma
     if bw <= 0 or bh <= 0 or sigma <= 0:
         return frame
 
-    feather, _ = effect_reach({**settings, "mode": "blur"})
+    feather = blur_reach(settings)
     (x, y, w, h), (ox, oy) = expand_roi(roi, feather, feather, frame.shape[1], frame.shape[0])
     original = frame[y : y + h, x : x + w]
     k_size = sigma * 2 + 1
@@ -54,7 +55,7 @@ def apply_blur_to_frame(frame: np.ndarray, roi: tuple[int, int, int, int], setti
 class BlurEffect:
     """Applies temporal blur regions across frames."""
 
-    def __init__(self, blur_settings: dict[str, Any]) -> None:
+    def __init__(self, blur_settings: BlurSettings) -> None:
         self.blur_settings = blur_settings
         self.frame_blur_map: dict[int, list[tuple[int, int, int, int]]] = {}
 
@@ -69,13 +70,12 @@ class BlurEffect:
     ) -> None:
         """Pre-calculate blur zones."""
         self.frame_blur_map.clear()
-        blur_dict = self.blur_settings
         roi_count = 0
         for sub in subtitles:
             text = sub.get("text", "").strip()
             if not text:
                 continue
-            text_roi = calculate_text_roi(text, width, height, blur_dict, sub.get("box"))
+            text_roi = calculate_text_roi(text, width, height, self.blur_settings, sub.get("box"))
             if text_roi[2] <= 0 or text_roi[3] <= 0:
                 continue
             start_f = max(0, int(sub["start"] * fps) - 1)

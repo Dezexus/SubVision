@@ -3,12 +3,14 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from subvision.core.cancellation import raise_if_cancelled
+from subvision.core.utils import format_eta
 from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper, get_paddle_engine, text_lines
 from subvision.processing.aggregator import Box, SubtitleAggregator, SubtitleItem, union_box
 from subvision.processing.edge_refine import refine_subtitle_boundaries
 from subvision.processing.filters import ImagePipeline
 from subvision.processing.video_reader import VideoProvider
-from subvision.processing.interfaces import OCRReporter, CancellationToken
+from subvision.processing.interfaces import CancellationToken, OCREngine, OCRReporter
 from subvision.processing.presets import resolve_config
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,7 @@ class _Sample:
 class _SampleQueue:
     """Recognises samples in batches and feeds them to the aggregators in frame order."""
 
-    def __init__(self, engine: Any, min_conf: float) -> None:
+    def __init__(self, engine: OCREngine, min_conf: float) -> None:
         self._engine = engine
         self._min_conf = min_conf
         self._samples: list[_Sample] = []
@@ -105,7 +107,7 @@ def merge_tracks(per_track: list[list[SubtitleItem]]) -> list[SubtitleItem]:
     return merged
 
 
-def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRReporter, cancellation: CancellationToken) -> list[dict[str, Any]] | None:
+def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRReporter, cancellation: CancellationToken) -> list[SubtitleItem]:
     logger.info("Starting OCR pipeline")
 
     config = resolve_config(params)
@@ -113,11 +115,7 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
     step = int(config["step"])
     rois = resolve_rois(params)
 
-    try:
-        video = VideoProvider(video_path, step=step)
-    except Exception as e:
-        logger.error("Failed to initialize VideoProvider: %s", e)
-        raise
+    video = VideoProvider(video_path, step=step)
 
     logger.info(
         "Video parsed: %dx%d, %.2f fps, %d frames, OCR step=%d, regions=%d",
@@ -156,14 +154,11 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
 
     try:
         for frame_idx, timestamp, frame in video:
-            if cancellation.is_cancelled_sync():
-                logger.info("OCR process cancelled by user request.")
-                return None
+            raise_if_cancelled(cancellation)
 
             if frame_idx > 0 and frame_idx % 25 == 0:
                 elapsed = time.time() - start_time
-                eta_sec = int((total_frames - frame_idx) * (elapsed / frame_idx))
-                reporter.progress(frame_idx, total_frames, f"{eta_sec // 60:02d}:{eta_sec % 60:02d}")
+                reporter.progress(frame_idx, total_frames, format_eta((total_frames - frame_idx) * (elapsed / frame_idx)))
 
             for track in tracks:
                 if not track.enabled:
@@ -193,7 +188,7 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
         items = refine_subtitle_boundaries(
             items=items,
             video_path=video_path,
-            image_pipeline=[track.pipeline for track in tracks],
+            pipelines=[track.pipeline for track in tracks],
             ocr_engine=ocr_engine,
             min_conf=min_conf,
             fps=video.fps,
@@ -206,9 +201,7 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
         )
         items = [video.timeline.to_real(item) for item in items]
 
-        if cancellation.is_cancelled_sync():
-            return None
-
+        raise_if_cancelled(cancellation)
         reporter.subtitles_replace(items)
         skipped = sum(track.pipeline.skipped_count for track in tracks)
         skip_msg = f"Smart Skip: {skipped} frames"

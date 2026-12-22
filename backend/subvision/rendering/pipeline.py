@@ -7,15 +7,17 @@ import numpy as np
 
 from subvision.rendering.interfaces import Reporter, Storage, CancellationToken
 from subvision.core.export_names import export_stem, export_with_suffix
-from subvision.rendering.models import RenderTaskConfig
+from subvision.domain.models import RenderConfig
 from subvision.rendering.deep_color import DeepFrame, apply_effect, iter_deep_frames, read_color_info
+from subvision.rendering.effects.factory import build_track_effects
 from subvision.rendering.effects.interface import Effect
 from subvision.rendering.video_writer import AsyncVideoWriter
 from subvision.rendering.transcoder import FFmpegTranscoder
-from subvision.core.exceptions import TaskCancelledError
+from subvision.core.cancellation import raise_if_cancelled
 from subvision.core.gpu_utils import release_paddle_gpu_memory
 from subvision.core.parallel import map_ordered
 from subvision.core.timeline import Timeline, get_timeline
+from subvision.core.utils import format_eta
 from subvision.core.video_io import get_video_dar, get_video_metadata, iter_frames
 
 logger = logging.getLogger(__name__)
@@ -51,8 +53,7 @@ def _process_frames_sync(
 
     frames = iter_deep_frames(local_video_path) if deep else ((i, image) for i, _, image in iter_frames(local_video_path, fps=fps))
     for f_idx, frame in map_ordered(apply_effects, frames, _EFFECT_WORKERS):
-        if cancellation.is_cancelled_sync():
-            raise TaskCancelledError("User cancelled during frame writing")
+        raise_if_cancelled(cancellation)
 
         writer.write(frame, timeline.frame_to_time(f_idx))
         frame_idx += 1
@@ -61,9 +62,7 @@ def _process_frames_sync(
         if frame_idx == 1 or frame_idx % 10 == 0:
             elapsed = max(time.time() - t0, 1e-3)
             fps_done = frame_idx / elapsed
-            remaining = max(0, progress_total - frame_idx)
-            eta_sec = int(remaining / fps_done) if fps_done > 0 else 0
-            eta = f"{eta_sec // 60:02d}:{eta_sec % 60:02d}"
+            eta = format_eta((progress_total - frame_idx) / fps_done)
             reporter.progress(frame_idx, progress_total, eta)
             if frame_idx == 1 or frame_idx % 100 == 0:
                 logger.info(
@@ -80,7 +79,7 @@ def _process_frames_sync(
 
 
 async def render_blur_pipeline(
-    task_config: RenderTaskConfig,
+    task_config: RenderConfig,
     storage: Storage,
     reporter: Reporter,
     cancellation: CancellationToken,
@@ -101,8 +100,7 @@ async def render_blur_pipeline(
         raise FileNotFoundError(f"Source video file '{filename}' not found in storage.")
 
     with storage.work_dir() as tmpdir:
-        if cancellation.is_cancelled_sync():
-            raise TaskCancelledError("User cancelled before processing")
+        raise_if_cancelled(cancellation)
 
         meta = await asyncio.to_thread(get_video_metadata, video_path)
         timeline = await asyncio.to_thread(get_timeline, video_path)
@@ -121,8 +119,7 @@ async def render_blur_pipeline(
         temp_render_path = os.path.join(tmpdir, "temp_render.mp4" if deep else "temp_" + output_filename)
         final_output_path = os.path.join(tmpdir, output_filename)
 
-        # One effect per track: each region has its own position, size and mode.
-        track_effects = task_config.build_track_effects()
+        track_effects = build_track_effects(task_config)
         effects: list[Effect] = [effect for effect, _ in track_effects]
         for effect, track_subtitles in track_effects:
             # In a thread: it decodes frames, and the event loop has to keep the worker's heartbeat going.
@@ -164,8 +161,7 @@ async def render_blur_pipeline(
 
         logger.info("Frame writing completed (%d frames)", frame_idx)
 
-        if cancellation.is_cancelled_sync():
-            raise TaskCancelledError("User cancelled after writing")
+        raise_if_cancelled(cancellation)
 
         done_total = max(frame_idx, 1)
         reporter.progress(done_total, done_total, "00:00")

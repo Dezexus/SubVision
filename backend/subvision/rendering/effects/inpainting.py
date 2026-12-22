@@ -9,14 +9,15 @@ blur is the reliability floor.
 from __future__ import annotations
 
 import logging
-from typing import Any
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
 
 from subvision.core.timeline import get_timeline
 from subvision.core.video_io import extract_frame_cv2
+from subvision.domain.models import BlurSettings
 from subvision.rendering.geometry import calculate_text_roi, expand_roi, hybrid_reach
 
 logger = logging.getLogger(__name__)
@@ -516,7 +517,7 @@ def _apply_hybrid_inpaint(
     font_size_px: int,
     mask: np.ndarray | None = None,
     *,
-    blur_settings: dict[str, Any] | None = None,
+    blur_settings: BlurSettings,
     grain_seed: int = 0,
     references: Sequence[Reference] = (),
 ) -> np.ndarray:
@@ -570,7 +571,7 @@ def _hybrid_fill(
     frame: np.ndarray,
     area: tuple[tuple[int, int, int, int], np.ndarray, int, int],
     font_size_px: int,
-    blur_settings: dict[str, Any] | None,
+    blur_settings: BlurSettings,
     grain_seed: int,
 ) -> np.ndarray:
     """The work area with glyphs inpainted, the soft band blurred and grain restored."""
@@ -591,10 +592,9 @@ def _hybrid_fill(
         ).astype(np.uint8)
 
     # Layer B: soft band / glyph residual blur — Gaussian on expanded crop (reflect borders).
-    settings = blur_settings or {}
     band_alpha = _hybrid_band_alpha(work_mask, font_size_px, pad_x, pad_y)
     if float(band_alpha.max()) > 0.02:
-        sigma = max(10, int(settings.get("sigma", 15)), int(font_size_px * 0.55))
+        sigma = max(10, blur_settings.sigma, int(font_size_px * 0.55))
         crop = _gaussian_blur_blend(crop, band_alpha, sigma)
         kept *= 1.0 - band_alpha
 
@@ -689,9 +689,9 @@ def cue_work_area(
 class InpaintEffect:
     """Hybrid inpaint + band blur. Masks are stabilised per cue; empty mask still blurs."""
 
-    def __init__(self, blur_settings: dict[str, Any]) -> None:
+    def __init__(self, blur_settings: BlurSettings) -> None:
         self.blur_settings = blur_settings
-        self.font_size_px = int(blur_settings.get("font_size", 21))
+        self.font_size_px = blur_settings.font_size
         # frame -> list of (roi, mask, background frames); mask may be all-zeros → band-blur only
         self.frame_inpaint_map: dict[int, list[tuple[tuple[int, int, int, int], np.ndarray, tuple[Reference, ...]]]] = {}
 

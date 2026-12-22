@@ -1,6 +1,12 @@
 import re
 
 
+def format_eta(seconds: float) -> str:
+    """Remaining time as MM:SS."""
+    whole = max(0, int(seconds))
+    return f"{whole // 60:02d}:{whole % 60:02d}"
+
+
 class InvalidFilenameError(ValueError):
     """A client-supplied storage filename that must not reach the filesystem."""
 

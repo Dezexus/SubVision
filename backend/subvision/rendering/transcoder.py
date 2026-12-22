@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import os
+from contextlib import suppress
 
+from subvision.core.exceptions import TaskCancelledError
 from subvision.rendering.interfaces import CancellationToken
 
 logger = logging.getLogger(__name__)
@@ -18,35 +20,22 @@ class FFmpegTranscoder:
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
-        stderr_task = asyncio.create_task(process.stderr.read()) if process.stderr else None
+        stderr_task = asyncio.create_task(process.stderr.read())
         try:
-            while True:
+            while process.returncode is None:
                 if cancel and cancel.is_cancelled_sync():
                     process.terminate()
-                    try:
+                    with suppress(TimeoutError):
                         await asyncio.wait_for(process.wait(), timeout=2.0)
-                    except TimeoutError:
-                        process.kill()
-                        await process.wait()
-                    raise asyncio.CancelledError("Transcoding cancelled")
-                try:
+                    raise TaskCancelledError("Transcoding cancelled")
+                with suppress(TimeoutError):
                     await asyncio.wait_for(process.wait(), timeout=0.5)
-                    break
-                except TimeoutError:
-                    continue
-        except asyncio.CancelledError:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
-            if stderr_task:
-                await stderr_task
-            raise
         finally:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+            stderr = await stderr_task
 
-        stderr = await stderr_task if stderr_task else b""
         if process.returncode != 0:
             details = stderr.decode("utf-8", errors="replace").strip()
             message = f"FFmpeg command failed with code {process.returncode}"

@@ -12,6 +12,7 @@ import numpy as np
 from subvision.core.config import settings
 from subvision.core.logging_config import setup_logging
 from subvision.core.storage import storage_manager
+from subvision.core.cancellation import raise_if_cancelled
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.jobs import (
     JOB_META_TTL_SEC,
@@ -31,11 +32,11 @@ from subvision.core.queue import (
     report_alive,
     take_job,
 )
+from subvision.domain.models import RenderConfig
 from subvision.processing.pipeline import run_ocr_pipeline
 from subvision.processing.region_finder import run_region_finder
 from subvision.processing.ocr_engine import get_paddle_engine
 from subvision.rendering.pipeline import render_blur_pipeline
-from subvision.rendering.models import RenderTaskConfig
 
 setup_logging(settings.log_level)
 
@@ -122,8 +123,8 @@ class TaskReporter:
         self._throttle_ts = 0.0
 
     def _check_cancel(self) -> None:
-        if self._cancel_token and self._cancel_token.is_cancelled_sync():
-            raise TaskCancelledError("Job cancelled by user.")
+        if self._cancel_token:
+            raise_if_cancelled(self._cancel_token)
 
     def log(self, message: str) -> None:
         self._check_cancel()
@@ -184,16 +185,13 @@ async def _run_job(
 async def process_ocr_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
         # Before loading the model: the job may have been cancelled while it waited in the queue.
-        if cancellation.is_cancelled_sync():
-            raise TaskCancelledError("Job cancelled by user.")
+        raise_if_cancelled(cancellation)
         video_path = storage_manager.source_path(config["filename"])
         if video_path is None:
             raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
 
         items = await asyncio.to_thread(run_ocr_pipeline, video_path, config, reporter, cancellation)
-        # The pipeline returns None only when it was cancelled.
-        if items is None or cancellation.is_cancelled_sync():
-            raise TaskCancelledError("Job cancelled by user.")
+        raise_if_cancelled(cancellation)
         return {"subtitles": items}
 
     await _run_job(ctx, config, body)
@@ -201,8 +199,7 @@ async def process_ocr_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
 
 async def find_region_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
-        if cancellation.is_cancelled_sync():
-            raise TaskCancelledError("Job cancelled by user.")
+        raise_if_cancelled(cancellation)
         video_path = storage_manager.source_path(config["filename"])
         if video_path is None:
             raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
@@ -214,7 +211,7 @@ async def find_region_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
 
 async def render_blur_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
-        task_config = RenderTaskConfig(**config)
+        task_config = RenderConfig(**config)
         output_filename = await render_blur_pipeline(task_config, storage_manager, reporter, cancellation)
         return {"download_url": f"/api/video/download/{output_filename}", "download_filename": output_filename}
 
@@ -244,8 +241,7 @@ async def report_interrupted_jobs(redis_conn: aioredis.Redis) -> None:
         if not status or json.loads(status).get("type") != "finish":
 
             async def body(_reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
-                if cancellation.is_cancelled_sync():
-                    raise TaskCancelledError("Job cancelled by user.")
+                raise_if_cancelled(cancellation)
                 raise RuntimeError("The worker stopped before the job was finished.")
 
             await _run_safely(_run_job({"job_id": job.job_id, "redis": redis_conn}, job.config, body))

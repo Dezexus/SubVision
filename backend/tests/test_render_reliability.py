@@ -1,9 +1,11 @@
 """Regression tests for render failure propagation and diagnostics."""
 
 import sys
+import time
 
 import pytest
 
+from subvision.core.exceptions import TaskCancelledError
 from subvision.rendering.transcoder import FFmpegTranscoder
 from subvision.rendering.video_writer import AsyncVideoWriter
 
@@ -81,3 +83,14 @@ async def test_transcoder_error_contains_process_stderr():
     message = str(exc_info.value)
     assert "code 7" in message
     assert "diagnostic boom" in message
+
+
+async def test_cancelled_transcoder_stops_its_process():
+    class Cancelled:
+        def is_cancelled_sync(self):
+            return True
+
+    started = time.monotonic()
+    with pytest.raises(TaskCancelledError):
+        await FFmpegTranscoder.run_cmd([sys.executable, "-c", "import time; time.sleep(30)"], Cancelled())
+    assert time.monotonic() - started < 10

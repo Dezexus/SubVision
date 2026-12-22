@@ -1,6 +1,6 @@
 from typing import Any
 from pydantic import BaseModel, Field
-from subvision.domain.models import BlurSettings, LibraryFile
+from subvision.domain.models import LibraryFile, PreviewCue
 
 
 class VideoMetadata(BaseModel):
@@ -48,28 +48,6 @@ class FindRegionConfig(BaseModel):
     track: int = Field(default=0, ge=0)
     # Regions of the other tracks, where text is not looked for.
     exclude: list[tuple[int, int, int, int]] = Field(default_factory=list, max_length=8)
-
-
-class RenderConfig(BaseModel):
-    filename: str
-    client_id: str
-    subtitles: list[dict]
-    blur_settings: BlurSettings
-    # Per-track settings indexed by subtitle `track`; tracks past the end use blur_settings.
-    track_blur_settings: list[BlurSettings] = Field(default_factory=list)
-    original_filename: str | None = None
-
-
-class PreviewCue(BaseModel):
-    text: str
-    blur_settings: BlurSettings
-    # Where the text was recognised on the frame: x, y, width, height.
-    box: tuple[int, int, int, int] | None = None
-    # Times in seconds. With them the preview builds the same text mask as the render.
-    start: float | None = None
-    end: float | None = None
-    # [start, end] of the same track's other cues close to this one.
-    nearby: list[tuple[float, float]] = Field(default_factory=list, max_length=32)
 
 
 class BlurPreviewConfig(BaseModel):

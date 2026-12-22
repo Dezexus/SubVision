@@ -2,6 +2,8 @@ import math
 import re
 from typing import Any
 
+from subvision.domain.models import BlurSettings
+
 
 def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> int:
     """Calculate the approximate width of a text string in pixels."""
@@ -26,20 +28,20 @@ def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> i
     return int(math.ceil(width * font_size * width_multiplier))
 
 
-def _fitted_roi(box: Any, width: int, height: int, settings: dict[str, Any]) -> tuple[int, int, int, int] | None:
+def _fitted_roi(box: Any, width: int, height: int, settings: BlurSettings) -> tuple[int, int, int, int] | None:
     """Zone around the place where the text was recognised, or None if it is unknown."""
-    if not settings.get("fit_text", True) or not isinstance(box, (list, tuple)) or len(box) != 4:
+    if not settings.fit_text or not isinstance(box, (list, tuple)) or len(box) != 4:
         return None
     x, y, w, h = (int(v) for v in box)
     if w <= 0 or h <= 0:
         return None
-    pad = max(0, int(settings.get("fit_padding", 8)))
+    pad = max(0, settings.fit_padding)
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(width, x + w + pad), min(height, y + h + pad)
     return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
 
 
-def calculate_text_roi(text: str, width: int, height: int, settings: dict[str, Any], box: Any = None) -> tuple[int, int, int, int]:
+def calculate_text_roi(text: str, width: int, height: int, settings: BlurSettings, box: Any = None) -> tuple[int, int, int, int]:
     """Text base rectangle (green area): around ``box``, where the text was recognised, or estimated from the text."""
     if not text:
         return 0, 0, 0, 0
@@ -47,13 +49,13 @@ def calculate_text_roi(text: str, width: int, height: int, settings: dict[str, A
     if fitted:
         return fitted
 
-    y_pos = int(settings.get("y", height - 50))
+    y_pos = settings.y
     if y_pos > height:
         y_pos = height - 50
 
-    font_size_px = int(settings.get("font_size", 21))
-    width_multiplier = float(settings.get("width_multiplier", 1.0))
-    height_multiplier = float(settings.get("height_multiplier", 1.5))
+    font_size_px = settings.font_size
+    width_multiplier = settings.width_multiplier
+    height_multiplier = settings.height_multiplier
 
     lines = text.split("\n")
     max_line_width = 0
@@ -68,8 +70,8 @@ def calculate_text_roi(text: str, width: int, height: int, settings: dict[str, A
 
     # The anchor is the zone's center, left or right edge per `align`, so the
     # edge that matches the text alignment stays put as the cue length changes.
-    x_offset = int(settings.get("x_offset", 0) or 0)
-    align = settings.get("align", "center")
+    x_offset = settings.x_offset
+    align = settings.align
     if align == "left":
         x = width // 2 + x_offset
     elif align == "right":
@@ -88,12 +90,16 @@ def calculate_text_roi(text: str, width: int, height: int, settings: dict[str, A
     return final_x, final_y, final_w, final_h
 
 
-def effect_reach(settings: dict[str, Any]) -> tuple[int, int]:
+def effect_reach(settings: BlurSettings) -> tuple[int, int]:
     """How far (x, y) an effect spreads beyond the text ROI. The frontend mirrors this to outline it."""
-    if settings.get("mode", "hybrid") == "blur":
-        feather = max(0, int(settings.get("feather", 30)))
-        return feather, feather
-    return hybrid_reach(int(settings.get("font_size", 21)))
+    if settings.mode == "blur":
+        return blur_reach(settings), blur_reach(settings)
+    return hybrid_reach(settings.font_size)
+
+
+def blur_reach(settings: BlurSettings) -> int:
+    """Margin where blur fades out around the text zone."""
+    return max(0, settings.feather)
 
 
 def hybrid_reach(font_size_px: int) -> tuple[int, int]:

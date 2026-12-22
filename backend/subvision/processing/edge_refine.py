@@ -6,6 +6,9 @@ import logging
 from typing import Any
 from collections.abc import Callable
 
+from subvision.core.cancellation import raise_if_cancelled
+from subvision.processing.filters import ImagePipeline
+from subvision.processing.interfaces import CancellationToken, OCREngine
 from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper
 from subvision.processing.text_utils import is_similar, normalize_text
 from subvision.processing.video_reader import VideoProvider
@@ -104,14 +107,14 @@ def _track_of(item: SubtitleItem) -> int:
 def refine_subtitle_boundaries(
     items: list[SubtitleItem],
     video_path: str,
-    image_pipeline: Any | list[Any],
-    ocr_engine: Any,
+    pipelines: list[ImagePipeline],
+    ocr_engine: OCREngine,
     min_conf: float,
     fps: float,
     total_frames: int,
     window_frames: int,
     abut_gap_max: float = 0.08,
-    cancellation: Any | None = None,
+    cancellation: CancellationToken | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     known_texts: dict[tuple[int, int], str] | None = None,
 ) -> list[SubtitleItem]:
@@ -119,13 +122,12 @@ def refine_subtitle_boundaries(
     Re-OCR every frame in a ±window around each coarse start/end and snap
     boundaries to the first/last frame where the cue text is present.
 
-    ``image_pipeline`` is one pipeline, or a list indexed by each item's
-    ``track``; all tracks are refined in a single pass over the video.
+    ``pipelines`` are indexed by each item's ``track``; all tracks are refined
+    in a single pass over the video.
 
     ``known_texts`` holds the text already recognised per (track, frame). Those
     frames are not OCRed again, and with nothing left to read the video pass is skipped.
     """
-    pipelines = image_pipeline if isinstance(image_pipeline, list) else [image_pipeline]
     if not items or fps <= 0:
         return items
 
@@ -177,17 +179,15 @@ def refine_subtitle_boundaries(
         video = VideoProvider(video_path, step=1)
         try:
             for frame_idx, _timestamp, frame in video:
-                if cancellation is not None and getattr(cancellation, "is_cancelled_sync", lambda: False)():
-                    logger.info("Edge refine cancelled.")
-                    return items
+                if cancellation is not None:
+                    raise_if_cancelled(cancellation)
                 if frame_idx > last_frame:
                     break
                 if frame_idx not in to_read:
                     continue
 
                 for track in to_read[frame_idx]:
-                    pipeline = pipelines[track] if track < len(pipelines) else pipelines[0]
-                    roi = pipeline.crop_roi(frame)
+                    roi = pipelines[track].crop_roi(frame)
                     if roi is None:
                         note_text(frame_idx, track, "")
                     else:

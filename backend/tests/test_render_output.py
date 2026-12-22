@@ -10,7 +10,7 @@ import pytest
 
 from subvision.core.timeline import Timeline, get_timeline
 from subvision.core.video_io import extract_frame_cv2, get_video_metadata
-from subvision.rendering.models import RenderTaskConfig
+from subvision.domain.models import RenderConfig
 from subvision.rendering.pipeline import render_blur_pipeline
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -63,7 +63,7 @@ async def _render(source, tmp_path, **settings):
 
     cue = {"start": 2.5, "end": 3.5, "text": "Hello there"}
     blur = {"mode": "blur", "y": 120, "font_size": 30, "sigma": 15, "encoder": "libx264", **settings}
-    config = RenderTaskConfig(filename=source.rsplit("/", 1)[-1], client_id="c", blur_settings=blur, subtitles=[cue])
+    config = RenderConfig(filename=source.rsplit("/", 1)[-1], client_id="c", blur_settings=blur, subtitles=[cue])
     return str(tmp_path / await render_blur_pipeline(config, Storage(), Reporter(), Cancellation()))
 
 

@@ -1,21 +1,17 @@
 import asyncio
-import json
 import logging
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
 import redis.asyncio as aioredis
 
-from subvision.api.routers import video, processing, session
-from subvision.api.schemas import WebSocketMessage
+from subvision.api.routers import events, processing, session, video
 from subvision.core.cleanup import cleanup_loop
 from subvision.core.config import settings
 from subvision.core.logging_config import setup_logging
-from subvision.core.jobs import events_channel
 from subvision.core.utils import InvalidFilenameError
 
 setup_logging(settings.log_level)
@@ -56,6 +52,7 @@ async def invalid_filename_handler(request: Request, exc: InvalidFilenameError) 
 app.include_router(video.router, prefix="/api/video", tags=["Video"])
 app.include_router(processing.router, prefix="/api/process", tags=["Processing"])
 app.include_router(session.router, prefix="/api/session", tags=["Session"])
+app.include_router(events.router)
 
 app.mount("/uploads", StaticFiles(directory=settings.cache_dir), name="uploads")
 
@@ -70,70 +67,3 @@ async def health_check(request: Request):
     except Exception as e:
         logger.warning("Redis health check failed: %s", e)
     return {"status": "ok", "redis": redis_up}
-
-
-@app.websocket("/ws/{client_id}")
-async def websocket_endpoint(websocket: WebSocket, client_id: str) -> None:
-    """Websocket connection endpoint supporting auto-reconnect."""
-    redis_client = websocket.app.state.redis
-    await websocket.accept()
-    pubsub = None
-    reader_task = None
-    ping_task = None
-    try:
-        pubsub = redis_client.pubsub()
-        await pubsub.subscribe(events_channel(client_id))
-
-        async def redis_reader():
-            while True:
-                try:
-                    async for message in pubsub.listen():
-                        if message["type"] == "message":
-                            raw_data = message["data"]
-                            data_str = raw_data.decode("utf-8") if isinstance(raw_data, bytes) else raw_data
-                            data = json.loads(data_str)
-                            # Each connection has its own subscription, so it must
-                            # write to its own socket or events arrive once per connection.
-                            await websocket.send_json(data)
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error("Redis reader error for %s: %s", client_id, e)
-                    await asyncio.sleep(2)
-
-        async def keepalive_ping():
-            """Keep the socket alive during long OCR/render jobs (no client traffic)."""
-            while True:
-                await asyncio.sleep(25)
-                try:
-                    await websocket.send_json({"type": "pong"})
-                except Exception:
-                    break
-
-        reader_task = asyncio.create_task(redis_reader())
-        ping_task = asyncio.create_task(keepalive_ping())
-
-        while True:
-            # Long timeout: server pings keep the connection; avoid dropping mid-job.
-            data = await asyncio.wait_for(websocket.receive_text(), timeout=300.0)
-            try:
-                message = WebSocketMessage.model_validate_json(data)
-                if message.type == "ping":
-                    await websocket.send_json({"type": "pong"})
-            except ValidationError:
-                logger.debug("Invalid WS message from %s", client_id)
-    except (TimeoutError, WebSocketDisconnect):
-        logger.debug("WebSocket disconnected or timed out for %s", client_id)
-    except Exception as e:
-        logger.warning("WebSocket error for %s: %s", client_id, e)
-    finally:
-        if ping_task:
-            ping_task.cancel()
-        if reader_task:
-            reader_task.cancel()
-        if pubsub:
-            try:
-                await pubsub.unsubscribe(events_channel(client_id))
-                await pubsub.close()
-            except Exception as e:
-                logger.debug("PubSub cleanup failed for %s: %s", client_id, e)

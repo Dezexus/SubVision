@@ -1,7 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from subvision.api.schemas import ProcessConfig, RenderConfig
+from subvision.api.schemas import ProcessConfig
+from subvision.domain.models import RenderConfig
 from subvision.domain.models import BlurSettings
 
 

@@ -1,8 +1,16 @@
-from typing import Protocol, Any
+from typing import Any, Protocol
+
+import numpy as np
 
 from subvision.core.cancellation import CancellationToken
 
-__all__ = ["CancellationToken", "OCRReporter"]
+__all__ = ["CancellationToken", "OCREngine", "OCRReporter"]
+
+
+class OCREngine(Protocol):
+    def predict_batch(self, frames: list[np.ndarray]) -> list[Any]:
+        """One result per image, None where inference failed."""
+        ...
 
 
 class OCRReporter(Protocol):

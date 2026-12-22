@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import cv2
 
+from subvision.domain.models import BlurSettings, PreviewCue
 from subvision.rendering.geometry import (
     calculate_text_roi,
     effect_reach,
@@ -16,21 +17,18 @@ from subvision.rendering.effects.inpainting import (
 )
 
 
-SETTINGS = {
-    "y": 900,
-    "font_size": 30,
-    "sigma": 8,
-    "feather": 40,
-    "width_multiplier": 1.0,
-    "height_multiplier": 1.2,
-}
+SETTINGS = BlurSettings(y=900, font_size=30, sigma=8, feather=40, width_multiplier=1.0, height_multiplier=1.2)
+
+
+def _settings(**overrides) -> BlurSettings:
+    return SETTINGS.model_copy(update=overrides)
 
 
 def test_blur_covers_the_whole_zone_and_fades_only_outside_it():
     x, y, w, h = roi = (200, 150, 240, 50)
     frame = np.random.default_rng(0).integers(0, 256, (360, 640, 3), dtype=np.uint8)
     original = frame.copy()
-    k = 2 * SETTINGS["sigma"] + 1
+    k = 2 * SETTINGS.sigma + 1
     blurred = original
     for _ in range(3):
         blurred = cv2.boxFilter(blurred, -1, (k, k))
@@ -39,7 +37,7 @@ def test_blur_covers_the_whole_zone_and_fades_only_outside_it():
 
     # Down to the border rows, where an inward fade used to leave letters sharp.
     assert np.abs(result[y : y + h, x : x + w].astype(int) - blurred[y : y + h, x : x + w]).max() <= 1
-    reach, _ = effect_reach({**SETTINGS, "mode": "blur"})
+    reach, _ = effect_reach(_settings(mode="blur"))
     outside = np.ones(frame.shape[:2], dtype=bool)
     outside[y - reach : y + h + reach, x - reach : x + w + reach] = False
     assert np.array_equal(result[outside], original[outside])
@@ -150,7 +148,7 @@ def test_hybrid_always_modifies_pixels_inside_roi():
     result = _apply_hybrid_inpaint(
         frame,
         text_roi,
-        font_size_px=SETTINGS["font_size"],
+        font_size_px=SETTINGS.font_size,
         blur_settings=SETTINGS,
     )
     inside = result[by : by + bh, bx : bx + bw]
@@ -198,11 +196,11 @@ def test_hybrid_inpaint_does_not_modify_far_outside_expanded_roi():
     result = _apply_hybrid_inpaint(
         frame,
         text_roi,
-        font_size_px=SETTINGS["font_size"],
+        font_size_px=SETTINGS.font_size,
         blur_settings=SETTINGS,
     )
 
-    font = SETTINGS["font_size"]
+    font = SETTINGS.font_size
     pad_y = max(20, int(font * 1.4))
     pad_x = max(12, int(font * 0.5))
     y0 = max(0, by - pad_y)
@@ -217,11 +215,11 @@ def test_hybrid_inpaint_does_not_modify_far_outside_expanded_roi():
 def test_text_roi_shifts_horizontally_and_stays_in_frame():
     width, height = 1920, 1080
     centered = calculate_text_roi("Hello world", width, height, SETTINGS)
-    shifted = calculate_text_roi("Hello world", width, height, {**SETTINGS, "x_offset": 250})
+    shifted = calculate_text_roi("Hello world", width, height, _settings(x_offset=250))
     assert shifted[0] == centered[0] + 250
     assert shifted[2] == centered[2]
 
-    pushed = calculate_text_roi("Hello world", width, height, {**SETTINGS, "x_offset": -5000})
+    pushed = calculate_text_roi("Hello world", width, height, _settings(x_offset=-5000))
     assert pushed[0] == 0
     assert pushed[2] == centered[2]
 
@@ -229,7 +227,7 @@ def test_text_roi_shifts_horizontally_and_stays_in_frame():
 @pytest.mark.parametrize("align, edge", [("left", 0), ("right", 1)])
 def test_aligned_zone_keeps_its_edge_as_line_length_changes(align, edge):
     width, height = 1920, 1080
-    settings = {**SETTINGS, "align": align, "x_offset": -700 if align == "left" else 700}
+    settings = _settings(align=align, x_offset=-700 if align == "left" else 700)
     short = calculate_text_roi("Hi", width, height, settings)
     long = calculate_text_roi("A much longer subtitle line", width, height, settings)
     edges = [(r[0], r[0] + r[2]) for r in (short, long)]
@@ -329,7 +327,7 @@ def test_inpaint_effect_compares_a_cue_with_the_frames_around_it(monkeypatch):
 
     monkeypatch.setattr(inpainting, "extract_frame_cv2", extract)
     monkeypatch.setattr(inpainting, "get_timeline", lambda _path: Timeline(20.0))
-    effect = inpainting.InpaintEffect({**SETTINGS, "y": 130, "x_offset": -140})
+    effect = inpainting.InpaintEffect(_settings(y=130, x_offset=-140))
     effect.prepare([{"text": "Hello", "start": 1.0, "end": 3.0}], 520, 220, 20.0, 100, "v.mp4")
 
     assert min(read) == 16 and max(read) == 63
@@ -361,15 +359,15 @@ def test_preview_builds_the_mask_of_the_render(monkeypatch):
     monkeypatch.setattr(blur_preview.os.path, "getmtime", lambda _path: 1.0)
     blur_preview._cue_work_area.cache_clear()
 
-    settings = {**SETTINGS, "mode": "hybrid", "y": 130, "x_offset": -140}
+    settings = _settings(mode="hybrid", y=130, x_offset=-140)
     effect = inpainting.InpaintEffect(settings)
     effect.prepare([{"text": "Hello", "start": 1.0, "end": 3.0}], 520, 220, 20.0, 100, "v.mp4")
     rendered = effect.apply(_with_text(_scene()), 40)
 
-    cue = blur_preview.PreviewCue("Hello", settings, (1.0, 3.0))
+    cue = PreviewCue(text="Hello", blur_settings=settings, start=1.0, end=3.0)
     assert np.array_equal(blur_preview.generate_blur_preview("v.mp4", 40, [cue]), rendered)
     # A frame alone gives another mask: the background details stay in it.
-    alone = blur_preview.generate_blur_preview("v.mp4", 40, [blur_preview.PreviewCue("Hello", settings)])
+    alone = blur_preview.generate_blur_preview("v.mp4", 40, [PreviewCue(text="Hello", blur_settings=settings)])
     assert not np.array_equal(alone, rendered)
 
 
@@ -380,7 +378,7 @@ def _prepared(monkeypatch, frame_at, cue=(1.0, 3.0), **settings):
 
     monkeypatch.setattr(inpainting, "extract_frame_cv2", lambda _path, index, dar=None: (frame_at(round(index)), 520))
     monkeypatch.setattr(inpainting, "get_timeline", lambda _path: Timeline(20.0))
-    effect = inpainting.InpaintEffect({**SETTINGS, "mode": "hybrid", "y": 130, "x_offset": -140, **settings})
+    effect = inpainting.InpaintEffect(_settings(**{"y": 130, "x_offset": -140, **settings}))
     effect.prepare([{"text": "Hello", "start": cue[0], "end": cue[1]}], 520, 220, 20.0, 100, "v.mp4")
     return effect
 
@@ -468,14 +466,14 @@ def test_text_missing_from_the_mask_is_still_hidden(monkeypatch):
 
 
 def test_zone_of_a_recognised_cue_surrounds_its_text():
-    settings = {**SETTINGS, "fit_padding": 10}
+    settings = _settings(fit_padding=10)
     assert calculate_text_roi("Hi", 1920, 1080, settings, [500, 960, 900, 40]) == (490, 950, 920, 60)
     assert calculate_text_roi("Hi", 1920, 1080, settings, [2, 1045, 1915, 30]) == (0, 1035, 1920, 45)
 
 
 @pytest.mark.parametrize("box, extra", [(None, {}), ([1, 2], {}), ([5, 5, 0, 9], {}), ([500, 960, 900, 40], {"fit_text": False})])
 def test_zone_is_estimated_without_a_usable_place(box, extra):
-    settings = {**SETTINGS, **extra}
+    settings = _settings(**extra)
     assert calculate_text_roi("Hi", 1920, 1080, settings, box) == calculate_text_roi("Hi", 1920, 1080, SETTINGS)
 
 
@@ -483,6 +481,6 @@ def test_both_effects_use_the_place_of_the_cue(monkeypatch):
     from subvision.rendering.effects.blur import BlurEffect
 
     cue = {"text": "Hello", "start": 1.0, "end": 3.0, "box": [70, 85, 100, 40]}
-    blur = BlurEffect({**SETTINGS, "fit_padding": 5})
+    blur = BlurEffect(_settings(fit_padding=5))
     blur.prepare([cue], 520, 220, 20.0, 100, "")
     assert blur.frame_blur_map[40] == [(65, 80, 110, 50)]
