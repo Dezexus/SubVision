@@ -18,8 +18,6 @@ class Settings(BaseSettings):
     # Days since last use before uploads and renders are deleted; 0 keeps them forever.
     file_retention_days: float = 7
 
-    paddle_gpu_memory_fraction: float = 0.35
-
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -29,9 +27,3 @@ class Settings(BaseSettings):
 
 settings = Settings()
 os.makedirs(settings.cache_dir, exist_ok=True)
-
-# Paddle reads this env var at import time in the worker process.
-os.environ.setdefault(
-    "FLAGS_fraction_of_gpu_memory_to_use",
-    str(settings.paddle_gpu_memory_fraction),
-)
