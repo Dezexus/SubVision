@@ -43,7 +43,7 @@ uv run uvicorn subvision.main:app --reload --port 8000
 ```bash
 cd backend
 uv sync --extra worker                            # Linux, needs an NVIDIA GPU
-uv run arq subvision.worker.WorkerSettings
+uv run python -m subvision.worker
 ```
 
 ### 4. Frontend

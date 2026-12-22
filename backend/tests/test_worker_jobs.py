@@ -1,16 +1,18 @@
 """Every way a job can end must reach the client and free its Redis state."""
 
 import asyncio
-import inspect
 import json
+import threading
+import time
 
 import fakeredis
 import pytest
-from arq.worker import get_kwargs
 
 from subvision import worker
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.jobs import set_active_job
+from subvision.core.queue import QUEUE_KEY, RUNNING_KEY, enqueue_job, take_job
+from subvision.main import app
 
 CLIENT = "client1"
 FILE = "video.mp4"
@@ -130,8 +132,101 @@ async def test_replaced_job_leaves_its_successor_active(monkeypatch, redis_conn)
     assert await redis_conn.get(f"active_job:{CLIENT}") == BLUR_JOB.encode()
 
 
-def test_arq_knows_every_worker_setting():
-    # arq drops names it does not know without a word.
-    names = {name for name in vars(worker.WorkerSettings) if not name.startswith("_")}
-    assert names == set(get_kwargs(worker.WorkerSettings))
-    assert all(inspect.iscoroutinefunction(f) for f in worker.WorkerSettings.functions)
+async def _enqueue(redis_conn, job_id, task="process_ocr_task"):
+    await redis_conn.sadd(f"pending_jobs:{FILE}", job_id)
+    await set_active_job(redis_conn, CLIENT, job_id, FILE)
+    await enqueue_job(redis_conn, task, job_id, CONFIGS[job_id])
+
+
+async def _work_until(redis_conn, condition):
+    stop = asyncio.Event()
+    working = asyncio.create_task(worker.work(redis_conn, stop))
+    async with asyncio.timeout(10):
+        while not await condition():
+            await asyncio.sleep(0.01)
+        stop.set()
+        await working
+
+
+async def test_jobs_run_in_order_and_a_failure_does_not_stop_the_worker(monkeypatch, redis_conn):
+    seen = []
+
+    def ocr(_path, config, *_args):
+        seen.append(config["filename"])
+        if len(seen) == 1:
+            raise RuntimeError("boom")
+        return []
+
+    monkeypatch.setattr(worker, "run_ocr_pipeline", ocr)
+    monkeypatch.setattr(worker.storage_manager, "source_path", lambda key: key)
+    for name in ("first.mp4", "second.mp4"):
+        await enqueue_job(redis_conn, "process_ocr_task", f"ocr_{CLIENT}_{name[:5]}", {"client_id": CLIENT, "filename": name})
+
+    async def both_done():
+        return len(seen) == 2
+
+    await _work_until(redis_conn, both_done)
+    assert seen == ["first.mp4", "second.mp4"]
+    assert not await redis_conn.exists(QUEUE_KEY, RUNNING_KEY)
+
+
+async def test_stopping_the_worker_cancels_the_running_job(monkeypatch, redis_conn):
+    started = threading.Event()
+
+    def ocr(_path, _config, _reporter, cancellation):
+        started.set()
+        deadline = time.monotonic() + 8
+        while not cancellation.is_cancelled_sync() and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    monkeypatch.setattr(worker, "run_ocr_pipeline", ocr)
+    monkeypatch.setattr(worker.storage_manager, "source_path", lambda key: key)
+    await _enqueue(redis_conn, OCR_JOB)
+
+    async def is_started():
+        return started.is_set()
+
+    await _work_until(redis_conn, is_started)
+    assert await redis_conn.exists(f"job:{OCR_JOB}:cancel")
+    assert (await _final_state(redis_conn, OCR_JOB))["error"] == "Task Cancelled"
+    assert not await redis_conn.exists(QUEUE_KEY, RUNNING_KEY)
+
+
+@pytest.mark.parametrize("cancelled, error", [(False, "Task Failed: The worker stopped before the job was finished."), (True, "Task Cancelled")])
+async def test_job_lost_in_a_crash_is_reported_at_the_next_start(redis_conn, cancelled, error):
+    await _enqueue(redis_conn, OCR_JOB)
+    await take_job(redis_conn, timeout=1)
+    if cancelled:
+        await redis_conn.set(f"job:{OCR_JOB}:cancel", "1")
+
+    await worker.report_interrupted_jobs(redis_conn)
+    state = await _final_state(redis_conn, OCR_JOB)
+    assert state["success"] is False and state["error"] == error
+    assert not await redis_conn.exists(QUEUE_KEY, RUNNING_KEY)
+
+
+async def test_result_sent_just_before_a_crash_stands(redis_conn):
+    await _enqueue(redis_conn, OCR_JOB)
+    await take_job(redis_conn, timeout=1)
+    bus = worker.RedisEventBus(redis_conn, CLIENT, OCR_JOB, asyncio.get_running_loop())
+    await bus.publish_async({"type": "finish", "success": True, "subtitles": []})
+
+    await worker.report_interrupted_jobs(redis_conn)
+    assert (await _final_state(redis_conn, OCR_JOB))["success"] is True
+    assert not await redis_conn.exists(RUNNING_KEY)
+
+
+async def test_every_start_route_queues_a_task_the_worker_knows(client, redis_conn, monkeypatch):
+    app.state.redis = redis_conn
+    monkeypatch.setattr("subvision.api.routers.processing.storage_manager.touch", lambda _name: None)
+    base = {"filename": FILE, "client_id": CLIENT}
+    requests = {
+        "start": base,
+        "find_region": {**base, "exclude": [[1, 2, 3, 4]]},
+        "render_blur": {**base, "subtitles": [{"id": 1, "text": "Привет"}], "blur_settings": {}},
+    }
+    for route, body in requests.items():
+        job_id = (await client.post(f"/api/process/{route}", json=body)).json()["job_id"]
+        job = await take_job(redis_conn, timeout=1)
+        assert job.job_id == job_id and job.task in worker.TASKS
+        assert all(job.config[key] == value for key, value in body.items() if key != "blur_settings")

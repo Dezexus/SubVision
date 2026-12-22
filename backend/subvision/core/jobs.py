@@ -142,8 +142,8 @@ async def cancel_job(
 ) -> None:
     """Ask the worker to stop a job and release the client's active_job (CAS).
 
-    The flag outlives any wait in the queue. ARQ's own abort is not used: it would
-    cancel the coroutine but leave the pipeline thread running on the GPU.
+    The flag outlives any wait in the queue. The pipeline polls it, because cancelling
+    the coroutine would leave the pipeline thread running on the GPU.
     """
     try:
         await redis_conn.setex(f"job:{job_id}:cancel", ACTIVE_JOB_TTL_SEC, "1")

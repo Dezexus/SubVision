@@ -12,8 +12,6 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 import redis.asyncio as aioredis
-from arq import create_pool
-from arq.connections import RedisSettings
 
 from subvision.api.routers import video, processing, session
 from subvision.api.schemas import WebSocketMessage
@@ -68,8 +66,6 @@ async def cleanup_loop(redis_conn: aioredis.Redis) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan context manager."""
-    redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    app.state.arq_pool = await create_pool(redis_settings)
     app.state.redis = aioredis.from_url(settings.redis_url)
     cleanup_task = asyncio.create_task(cleanup_loop(app.state.redis))
     yield
@@ -78,7 +74,6 @@ async def lifespan(app: FastAPI):
         await cleanup_task
     except asyncio.CancelledError:
         pass
-    await app.state.arq_pool.close()
     await app.state.redis.aclose()
 
 

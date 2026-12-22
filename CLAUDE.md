@@ -17,7 +17,7 @@ uv run ruff check subvision tests
 uv run ruff format subvision tests
 uv run uvicorn subvision.main:app --reload --port 8000
 uv sync --extra worker                      # worker only, Linux with the GPU stack
-uv run arq subvision.worker.WorkerSettings
+uv run python -m subvision.worker
 
 # Frontend (from frontend/)
 npm run dev                                 # proxies /api and /ws to localhost:8000
@@ -41,11 +41,11 @@ docker compose up --build
 ## Architecture
 
 ```
-nginx:7860 → api (FastAPI) → Valkey/Redis ← worker (ARQ, GPU)
+nginx:7860 → api (FastAPI) → Valkey/Redis ← worker (GPU)
                     └── uploads/ shared volume ──┘
 ```
 
-**Two runtimes, one package.** `subvision.main` (API) and `subvision.worker` (ARQ) share `backend/subvision/`, but the `api` image has no CUDA or Paddle. Anything the API imports must work on CPU, including `rendering/blur_preview.py`, which runs in the API process. Keep GPU-only imports in worker-side paths or inside functions. Only Paddle and NVENC use the GPU. Image work is OpenCV on the CPU on purpose: the zones are small, so uploading them costs more than the work.
+**Two runtimes, one package.** `subvision.main` (API) and `subvision.worker` share `backend/subvision/`, but the `api` image has no CUDA or Paddle. Anything the API imports must work on CPU, including `rendering/blur_preview.py`, which runs in the API process. Keep GPU-only imports in worker-side paths or inside functions. Only Paddle and NVENC use the GPU. Image work is OpenCV on the CPU on purpose: the zones are small, so uploading them costs more than the work.
 
 **Packages.** `api/` holds routers and schemas, `core/` holds shared infrastructure, `domain/` holds pydantic models, `processing/` holds OCR, and `rendering/` holds blur/inpaint output. Pipelines depend only on the `Protocol`s in `processing/interfaces.py` and `rendering/interfaces.py`. The concrete `RedisEventBus`, `TaskReporter`, and `RedisCancellationToken` live in `worker.py`.
 
@@ -54,7 +54,8 @@ nginx:7860 → api (FastAPI) → Valkey/Redis ← worker (ARQ, GPU)
 This flow spans `api/routers/processing.py`, `core/jobs.py`, `worker.py`, and `frontend/src/hooks/useProcessingSocket.ts`.
 
 1. A router enqueues a job with ID `{ocr|find|blur}_{client_id}_{8hex}`. This format is a contract: `parse_client_id_from_job_id`, `job_kind`, and the frontend's `bindActiveJobId` all parse it.
-2. `_register_active_job` records the job and cancels the client's previous one, so each client has one active job. The worker runs `max_jobs = 1` because all jobs share one GPU.
+2. `_register_active_job` records the job and cancels the client's previous one, so each client has one active job. The worker runs one job at a time because all jobs share one GPU.
+   The queue is a Redis list (`core/queue.py`), so configs must survive JSON. There must be only one worker: at start it takes every job left in `jobs:running` for a victim of the previous worker, reports it as failed and does not rerun it.
 3. Worker events go through Redis pub/sub on `ws_{client_id}`. The API relays them to `/ws/{client_id}`.
 4. Events are also persisted for reconnects: progress and `finish` in `job_status:{job_id}`, `finish` alone in `client_last_state:{client_id}`. `RedisEventBus` sends nothing after `finish`, so progress never overwrites it. `_run_job` publishes `finish` before it clears `active_job`.
 5. The frontend recovers through `GET /api/session/status/{client_id}`, then calls `POST /api/session/ack` so a terminal state is delivered once.
@@ -63,7 +64,7 @@ Clears of `active_job` and acks of `client_last_state` are compare-and-delete Lu
 
 Cancellation sets the Redis key `job:{id}:cancel`, which the worker polls at most once per second through `RedisCancellationToken`. `TaskReporter` methods raise `TaskCancelledError`, so reporter calls are also cancellation points. The user-facing error string is exactly `"Task Cancelled"`.
 
-To add a job kind, update `WorkerSettings.functions`, `job_kind`, and `bindActiveJobId`. To add a WebSocket event, also update `WebSocketMessage` in `frontend/src/types/index.ts`.
+To add a job kind, update `TASKS` in `worker.py`, `job_kind`, and `bindActiveJobId`. To add a WebSocket event, also update `WebSocketMessage` in `frontend/src/types/index.ts`.
 
 ### Frame times
 

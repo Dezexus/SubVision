@@ -13,6 +13,7 @@ from subvision.api.dependencies import get_video_path
 from subvision.core.storage import storage_manager
 from subvision.core.utils import validate_filename
 from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, clear_active_job_if_match, set_active_job
+from subvision.core.queue import enqueue_job
 from subvision.rendering.blur_preview import PreviewCue, generate_blur_preview
 from subvision.processing.subtitle_parser import parse_srt
 from subvision.processing.presets import get_all_presets, get_supported_languages, get_preset_config
@@ -46,7 +47,7 @@ async def _start_job(request: Request, kind: str, task: str, config: BaseModel) 
     job_id = f"{kind}_{config.client_id}_{uuid.uuid4().hex[:8]}"
     await _register_active_job(redis_conn, config.client_id, job_id, config.filename)
     try:
-        await request.app.state.arq_pool.enqueue_job(task, config.model_dump(), _job_id=job_id)
+        await enqueue_job(redis_conn, task, job_id, config.model_dump(mode="json"))
     except Exception:
         await clear_active_job_if_match(redis_conn, config.client_id, job_id)
         await redis_conn.srem(f"pending_jobs:{config.filename}", job_id)

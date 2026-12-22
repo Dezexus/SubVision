@@ -71,7 +71,6 @@ async def complete_upload(req: UploadCompleteRequest, request: Request) -> Video
     orig_bytes = await redis_conn.get(f"session:{safe_filename}")
     original_name = orig_bytes.decode("utf-8") if orig_bytes else safe_filename
     await redis_conn.delete(f"session:{safe_filename}")
-    await redis_conn.setex(f"original_name:{safe_filename}", 7776000, original_name)
 
     success = await storage_manager.complete_local_upload(safe_filename)
     if not success:
@@ -111,7 +110,7 @@ async def get_library() -> LibraryListing:
 
 
 @router.post("/library/open")
-async def open_library_video(req: LibraryOpenRequest, request: Request) -> VideoMetadata:
+async def open_library_video(req: LibraryOpenRequest) -> VideoMetadata:
     """Copy a library video into storage. The original is never modified or deleted."""
     source = await asyncio.to_thread(resolve_library_path, settings.library_dir, req.path)
     if source is None:
@@ -120,7 +119,6 @@ async def open_library_video(req: LibraryOpenRequest, request: Request) -> Video
     safe_filename = f"{uuid.uuid4().hex}{os.path.splitext(source)[1].lower()}"
     if not await storage_manager.import_file(source, safe_filename):
         raise HTTPException(status_code=500, detail="Failed to copy the video from the library.")
-    await request.app.state.redis.setex(f"original_name:{safe_filename}", 7776000, original_name)
     try:
         return await _describe_video(safe_filename, original_name)
     except HTTPException:

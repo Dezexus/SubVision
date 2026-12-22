@@ -10,8 +10,7 @@ dependencies = [
     "websockets>=13.0",
     "numpy>=1.26.0,<3",
     "pydantic-settings>=2.6.0",
-    "redis>=5.2.0",
-    "arq>=0.26.0",
+    "redis[hiredis]>=5.2.0",
     "av>=14.0.0",
     # Not the headless build: PaddleX needs this one, and both write to the same cv2/ directory.
     "opencv-contrib-python>=4.10.0",

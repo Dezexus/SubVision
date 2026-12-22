@@ -43,7 +43,7 @@ COPY backend .
 RUN mkdir -p uploads
 # Fails the build if the CUDA libraries do not fit an RTX 50xx (sm_120).
 RUN python docker_check.py
-CMD ["arq", "subvision.worker.WorkerSettings"]
+CMD ["python", "-m", "subvision.worker"]
 
 FROM nginx:alpine AS web
 COPY nginx.conf /etc/nginx/nginx.conf

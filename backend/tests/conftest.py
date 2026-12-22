@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from httpx import ASGITransport, AsyncClient
 
 from subvision.main import app
@@ -9,7 +9,6 @@ from subvision.main import app
 async def client():
     app.state.redis = AsyncMock()
     app.state.redis.ping = AsyncMock(return_value=True)
-    app.state.arq_pool = MagicMock()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac

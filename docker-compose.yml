@@ -38,6 +38,8 @@ services:
       context: .
       target: worker
     init: true
+    # Time for a running job to stop and report that it was cancelled.
+    stop_grace_period: 30s
     container_name: subvision_worker
     restart: unless-stopped
     depends_on:
@@ -63,7 +65,7 @@ services:
               capabilities: [compute, utility, video]
     shm_size: '${SHM_SIZE:-2gb}'
     healthcheck:
-      test: ["CMD", "arq", "--check", "subvision.worker.WorkerSettings"]
+      test: ["CMD", "python", "-m", "subvision.core.queue"]
       interval: 30s
       timeout: 15s
       retries: 3

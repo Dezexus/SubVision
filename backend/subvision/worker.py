@@ -1,12 +1,12 @@
 import asyncio
 import logging
 import json
+import signal
 import time
 import os
 from typing import Any, Awaitable, Callable, Dict
 import redis.asyncio as aioredis
 import redis
-from arq.connections import RedisSettings
 import numpy as np
 
 from subvision.core.config import settings
@@ -17,6 +17,14 @@ from subvision.core.jobs import (
     JOB_META_TTL_SEC,
     clear_active_job_if_match,
     extend_active_job,
+)
+from subvision.core.queue import (
+    WORKER_ALIVE_TTL_SEC,
+    QueuedJob,
+    finish_job,
+    interrupted_jobs,
+    report_alive,
+    take_job,
 )
 from subvision.processing.pipeline import run_ocr_pipeline
 from subvision.processing.region_finder import run_region_finder
@@ -217,19 +225,16 @@ async def find_region_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
 async def render_blur_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
         task_config = RenderTaskConfig(**config)
-        if not task_config.original_filename:
-            raw = await ctx["redis"].get(f"original_name:{os.path.basename(task_config.filename)}")
-            if raw:
-                task_config = task_config.model_copy(update={"original_filename": raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)})
-
         output_filename = await render_blur_pipeline(task_config, storage_manager, reporter, cancellation)
         return {"download_url": f"/api/video/download/{output_filename}", "download_filename": output_filename}
 
     await _run_job(ctx, config, body)
 
 
-async def startup(ctx: Dict[str, Any]) -> None:
-    logging.info("Worker starting up...")
+TASKS = {task.__name__: task for task in (process_ocr_task, find_region_task, render_blur_task)}
+
+
+def prewarm_ocr() -> None:
     logging.info("Pre-warming OCR engine...")
     try:
         engine = get_paddle_engine(lang="en", use_gpu=True)
@@ -240,16 +245,85 @@ async def startup(ctx: Dict[str, Any]) -> None:
         logging.error(f"Failed to pre-warm OCR: {e}")
 
 
-async def shutdown(ctx: Dict[str, Any]) -> None:
-    logging.info("Worker shutting down...")
+async def report_interrupted_jobs(redis_conn: aioredis.Redis) -> None:
+    """Tell clients about jobs that died with the previous worker, instead of leaving them waiting."""
+    for job in await interrupted_jobs(redis_conn):
+        logging.warning("Job %s was interrupted by a worker stop.", job.job_id)
+        status = await redis_conn.get(f"job_status:{job.job_id}")
+        # The worker may have died after the finish event: that result stands.
+        if not status or json.loads(status).get("type") != "finish":
+
+            async def body(_reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+                if cancellation.is_cancelled_sync():
+                    raise TaskCancelledError("Job cancelled by user.")
+                raise RuntimeError("The worker stopped before the job was finished.")
+
+            await _run_safely(_run_job({"job_id": job.job_id, "redis": redis_conn}, job.config, body))
+        else:
+            await redis_conn.srem(f"pending_jobs:{os.path.basename(job.config['filename'])}", job.job_id)
+            await clear_active_job_if_match(redis_conn, job.config["client_id"], job.job_id)
+        await finish_job(redis_conn, job)
 
 
-class WorkerSettings:
-    functions = [process_ocr_task, find_region_task, render_blur_task]
-    redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    on_startup = startup
-    on_shutdown = shutdown
-    max_jobs = 1
-    job_timeout = 86400
-    # Refreshes the key that `arq --check`, the container healthcheck, looks for.
-    health_check_interval = 60
+async def _run_safely(job: Awaitable[None]) -> None:
+    """A failed job must not take the worker down. ``_run_job`` has already reported the error."""
+    try:
+        await job
+    except Exception as e:
+        logging.debug("Job failed: %s", e)
+
+
+async def _run_until_stop(redis_conn: aioredis.Redis, job: QueuedJob, stop: asyncio.Event) -> None:
+    """Run a job; if the worker is told to stop, cancel it the way a user would."""
+    running = asyncio.create_task(_run_safely(TASKS[job.task]({"job_id": job.job_id, "redis": redis_conn}, job.config)))
+    stopping = asyncio.create_task(stop.wait())
+    await asyncio.wait({running, stopping}, return_when=asyncio.FIRST_COMPLETED)
+    if stopping.done() and not running.done():
+        # Cancelling the coroutine would leave the pipeline thread running.
+        await redis_conn.setex(f"job:{job.job_id}:cancel", JOB_META_TTL_SEC, "1")
+    stopping.cancel()
+    await running
+
+
+async def work(redis_conn: aioredis.Redis, stop: asyncio.Event) -> None:
+    """Run queued jobs one at a time, because they all share one GPU, until ``stop`` is set."""
+    while not stop.is_set():
+        job = await take_job(redis_conn, timeout=1)
+        if job is None:
+            continue
+        logging.info("Job %s started.", job.job_id)
+        await _run_until_stop(redis_conn, job, stop)
+        await finish_job(redis_conn, job)
+        logging.info("Job %s ended.", job.job_id)
+
+
+async def _heartbeat(redis_conn: aioredis.Redis) -> None:
+    while True:
+        try:
+            await report_alive(redis_conn)
+        except Exception as e:
+            logging.warning("Heartbeat failed: %s", e)
+        await asyncio.sleep(WORKER_ALIVE_TTL_SEC / 3)
+
+
+async def main() -> None:
+    logging.info("Worker starting up...")
+    stop = asyncio.Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(signum, stop.set)
+
+    redis_conn = aioredis.from_url(settings.redis_url)
+    # Before the model loads: clients of a crashed worker are already waiting.
+    await report_interrupted_jobs(redis_conn)
+    await asyncio.to_thread(prewarm_ocr)
+    heartbeat = asyncio.create_task(_heartbeat(redis_conn))
+    try:
+        await work(redis_conn, stop)
+    finally:
+        heartbeat.cancel()
+        await redis_conn.aclose()
+        logging.info("Worker shut down.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

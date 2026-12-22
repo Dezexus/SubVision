@@ -1,12 +1,10 @@
 import os
 import time
-from unittest.mock import AsyncMock
 
 import av
 import numpy as np
 import pytest
 
-from subvision import main
 from subvision.core.config import settings
 from subvision.core.library import list_library, resolve_library_path
 from subvision.core.storage import StorageManager
@@ -29,7 +27,6 @@ def library(tmp_path, upload_dir, monkeypatch):
     monkeypatch.setattr(settings, "library_dir", str(root))
     monkeypatch.setattr("subvision.api.routers.video.storage_manager", StorageManager(upload_dir=upload_dir))
     monkeypatch.setattr("subvision.api.routers.video.get_video_path", lambda name: os.path.join(upload_dir, name))
-    main.app.state.redis.setex = AsyncMock()
     return root
 
 

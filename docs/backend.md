@@ -30,7 +30,7 @@ SHM_SIZE=2gb
 ```
 nginx:7860 → api (FastAPI) → Valkey/Redis
                 ↓ enqueue
-             worker (ARQ + PaddleOCR + NVENC)
+             worker (PaddleOCR + NVENC)
                 ↓
            uploads/ (shared volume)
 ```
@@ -53,7 +53,7 @@ uv run uvicorn subvision.main:app --reload --port 8000
 
 # отдельный терминал — worker (нужен GPU-стек)
 uv sync --extra worker
-uv run arq subvision.worker.WorkerSettings
+uv run python -m subvision.worker
 ```
 
 ### Тесты
