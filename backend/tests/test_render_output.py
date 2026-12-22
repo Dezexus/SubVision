@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import tempfile
 
 import av
 import numpy as np
@@ -43,13 +44,14 @@ def _one_track(path, index):
 
 async def _render(source, tmp_path, **settings):
     class Storage:
-        async def copy_from(self, _key, dest):
-            shutil.copy(source, dest)
-            return True
+        def source_path(self, _key):
+            return source
 
-        async def copy_to(self, src, key):
-            shutil.copy(src, tmp_path / key)
-            return True
+        def work_dir(self):
+            return tempfile.TemporaryDirectory(dir=tmp_path)
+
+        def publish(self, src, key):
+            shutil.move(src, tmp_path / key)
 
     class Reporter:
         def __getattr__(self, _name):

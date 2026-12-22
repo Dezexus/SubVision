@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from typing import Protocol, Callable
 
 from subvision.core.cancellation import CancellationToken
@@ -12,8 +13,9 @@ class Reporter(Protocol):
 
 
 class Storage(Protocol):
-    async def copy_from(self, key: str, dest: str) -> bool: ...
-    async def copy_to(self, src: str, key: str) -> bool: ...
+    def source_path(self, key: str) -> str | None: ...
+    def work_dir(self) -> AbstractContextManager[str]: ...
+    def publish(self, src: str, key: str) -> None: ...
 
 
 CancelCheck = Callable[[], bool]

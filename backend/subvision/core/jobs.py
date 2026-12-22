@@ -3,6 +3,7 @@ import logging
 from typing import Any, Optional
 
 import redis.asyncio as aioredis
+from redis.asyncio.client import Pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -13,6 +14,14 @@ JOB_META_TTL_SEC = 86400
 _CLEAR_ACTIVE_IF_MATCH = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+# Keep active_job alive only while it still points at this job_id.
+_EXTEND_ACTIVE_IF_MATCH = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('EXPIRE', KEYS[1], ARGV[2])
 end
 return 0
 """
@@ -109,13 +118,9 @@ async def set_active_job(
     return prev_id if prev_id and prev_id != job_id else None
 
 
-async def touch_active_job(redis_conn: aioredis.Redis, client_id: str, job_id: str) -> None:
-    """Refresh TTL while the job is still the active one (progress heartbeat)."""
-    if not client_id or client_id == "unknown":
-        return
-    current = await redis_conn.get(f"active_job:{client_id}")
-    if current and current.decode("utf-8") == job_id:
-        await redis_conn.expire(f"active_job:{client_id}", ACTIVE_JOB_TTL_SEC)
+def extend_active_job(pipe: Pipeline, client_id: str, job_id: str) -> None:
+    """Queue a TTL refresh of active_job, done only while the job is still the active one."""
+    pipe.eval(_EXTEND_ACTIVE_IF_MATCH, 1, f"active_job:{client_id}", job_id, ACTIVE_JOB_TTL_SEC)
 
 
 async def get_job_meta(redis_conn: aioredis.Redis, job_id: str) -> Optional[dict[str, Any]]:

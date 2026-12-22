@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import os
-import tempfile
 import time
 from typing import List, Tuple
 
@@ -100,24 +99,17 @@ async def render_blur_pipeline(
 
     await asyncio.to_thread(release_paddle_gpu_memory)
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        local_video_path = os.path.join(tmpdir, safe_filename)
+    video_path = storage.source_path(safe_filename)
+    if video_path is None:
+        raise FileNotFoundError(f"Source video file '{safe_filename}' not found in storage.")
 
-        reporter.log("Downloading video from storage...")
-        dl_start = time.time()
-        dl_ok = await storage.copy_from(safe_filename, local_video_path)
-        dl_time = time.time() - dl_start
-        logger.info(f"Video download completed in {dl_time:.2f} seconds")
-
-        if not dl_ok:
-            raise FileNotFoundError(f"Source video file '{safe_filename}' not found in storage.")
-
+    with storage.work_dir() as tmpdir:
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("User cancelled before processing")
 
-        meta = await asyncio.to_thread(get_video_metadata, local_video_path)
-        timeline = await asyncio.to_thread(get_timeline, local_video_path)
-        dar = await asyncio.to_thread(get_video_dar, local_video_path)
+        meta = await asyncio.to_thread(get_video_metadata, video_path)
+        timeline = await asyncio.to_thread(get_timeline, video_path)
+        dar = await asyncio.to_thread(get_video_dar, video_path)
         width = meta["width"]
         height = meta["height"]
         fps = meta["fps"]
@@ -144,7 +136,7 @@ async def render_blur_pipeline(
                 height=height,
                 fps=fps,
                 total_frames=total_frames,
-                video_path=local_video_path,
+                video_path=video_path,
             )
 
         writer = AsyncVideoWriter(
@@ -154,13 +146,13 @@ async def render_blur_pipeline(
             task_config.blur_settings.encoder,
             quality=task_config.blur_settings.quality,
             variable_rate=timeline.is_vfr,
-            color=await asyncio.to_thread(read_color_info, local_video_path) if deep else None,
+            color=await asyncio.to_thread(read_color_info, video_path) if deep else None,
         )
 
         try:
             frame_idx = await asyncio.to_thread(
                 _process_frames_sync,
-                local_video_path,
+                video_path,
                 total_frames,
                 fps,
                 effects,
@@ -183,7 +175,7 @@ async def render_blur_pipeline(
         reporter.log("Muxing audio and restoring aspect ratio...")
         await FFmpegTranscoder.transcode_with_audio(
             temp_video=temp_render_path,
-            original_video=local_video_path,
+            original_video=video_path,
             output_path=final_output_path,
             dar=dar,
             video_offset=timeline.start_offset,
@@ -192,12 +184,8 @@ async def render_blur_pipeline(
         )
 
         reporter.progress(done_total, done_total, "00:00")
-        reporter.log("Uploading result...")
-        up_ok = await storage.copy_to(final_output_path, output_filename)
-        if not up_ok:
-            raise RuntimeError("Failed to upload the final rendered video to storage.")
+        storage.publish(final_output_path, output_filename)
 
-        reporter.progress(done_total, done_total, "00:00")
         total_elapsed = time.time() - overall_start
         logger.info(f"Total render time: {total_elapsed:.2f} seconds")
 
