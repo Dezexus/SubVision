@@ -25,8 +25,8 @@ export const SessionRecoveryModal: React.FC = () => {
 
   const cancelMutation = useMutation({
     mutationFn: async () => {
-      if (!activeJob || !clientId) return;
-      await api.cancelSessionJob(activeJob, clientId);
+      if (!activeJob) return;
+      await api.stopProcessing(activeJob);
     },
     onSuccess: () => {
       useProcessingStore.getState().reset();

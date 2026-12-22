@@ -60,16 +60,13 @@ class RenderConfig(BaseModel):
 
 class PreviewCue(BaseModel):
     text: str
-    blur_settings: Optional[BlurSettings] = None
+    blur_settings: BlurSettings
 
 
 class BlurPreviewConfig(BaseModel):
     filename: str
     frame_index: int
-    blur_settings: BlurSettings
-    subtitle_text: str = ""
-    subtitle_texts: List[str] = Field(default_factory=list)
-    # Active cues with their own track settings; overrides subtitle_texts when given.
+    # Cues on screen, each with its own track settings.
     cues: List[PreviewCue] = Field(default_factory=list)
 
 

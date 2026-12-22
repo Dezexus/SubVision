@@ -10,7 +10,7 @@ export const DEFAULT_VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.avi', '.mov', '.webm'
 export const useVideoExtensions = (): string[] => {
   const { data } = useQuery<string[]>({
     queryKey: ['allowedExtensions'],
-    queryFn: api.getAllowedExtensions,
+    queryFn: async () => (await api.getUploadConfig()).allowed_extensions,
     staleTime: Infinity,
   });
   return data && data.length > 0 ? data : DEFAULT_VIDEO_EXTENSIONS;

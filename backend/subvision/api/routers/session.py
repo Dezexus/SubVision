@@ -5,7 +5,6 @@ from pydantic import BaseModel
 
 from subvision.core.jobs import (
     ack_client_last_state,
-    cancel_job,
     get_job_meta,
     job_kind,
 )
@@ -14,18 +13,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-class CancelRequest(BaseModel):
-    client_id: str
-
-
 class AckRequest(BaseModel):
     client_id: str
     job_id: str
-
-
-@router.post("/register")
-async def register_session(request: Request):
-    return {"status": "ok"}
 
 
 @router.get("/status/{client_id}")
@@ -83,9 +73,3 @@ async def ack_session_state(req: AckRequest, request: Request):
     redis_conn = request.app.state.redis
     cleared = await ack_client_last_state(redis_conn, req.client_id, req.job_id)
     return {"status": "acked" if cleared else "noop"}
-
-
-@router.post("/jobs/{job_id}/cancel")
-async def cancel_job_endpoint(job_id: str, req: CancelRequest, request: Request):
-    await cancel_job(request.app.state.redis, job_id, req.client_id)
-    return {"status": "cancelling"}

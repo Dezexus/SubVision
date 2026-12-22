@@ -38,28 +38,31 @@ async function withRetry<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise
   }
 }
 
+export interface UploadConfig {
+  chunk_size: number;
+  max_size: number;
+  allowed_extensions: string[];
+}
+
 export interface UploadOptions {
   onProgress?: (pct: number) => void;
   signal?: AbortSignal;
 }
 
 export const videoApi = {
-  getAllowedExtensions: async (): Promise<string[]> => {
-    const response = await axios.get(`${API_URL}/video/allowed-extensions`);
+  getUploadConfig: async (signal?: AbortSignal): Promise<UploadConfig> => {
+    const response = await axios.get(`${API_URL}/video/config`, { signal });
     return response.data;
   },
 
   uploadVideo: async (file: File, { onProgress, signal }: UploadOptions = {}): Promise<VideoMetadata> => {
-    const configRes = await axios.get(`${API_URL}/video/config`, { signal });
-    const { chunk_size: chunkSize } = configRes.data;
+    const { chunk_size: chunkSize } = await videoApi.getUploadConfig(signal);
 
     const totalChunks = Math.ceil(file.size / chunkSize);
     const initRes = await axios.post(`${API_URL}/video/upload/init`, {
       filename: file.name,
-      content_type: file.type || 'application/octet-stream',
-      total_chunks: totalChunks
     }, { signal });
-    const { upload_id, urls, storage_filename } = initRes.data;
+    const { upload_id, storage_filename } = initRes.data;
 
     for (let i = 0; i < totalChunks; i++) {
       const start = i * chunkSize;
@@ -67,12 +70,6 @@ export const videoApi = {
       const chunk = file.slice(start, end);
 
       await withRetry((): Promise<unknown> => {
-        if (urls && urls.length > 0) {
-          return axios.put(urls[i], chunk, {
-            headers: { 'Content-Type': file.type || 'application/octet-stream' },
-            signal,
-          });
-        }
         const formData = new FormData();
         formData.append('file', chunk);
         formData.append('upload_id', upload_id);
@@ -85,8 +82,6 @@ export const videoApi = {
 
     const completeRes = await axios.post(`${API_URL}/video/upload/complete`, {
       filename: storage_filename,
-      upload_id: upload_id,
-      total_chunks: totalChunks
     }, { signal });
     return completeRes.data as VideoMetadata;
   },
@@ -103,18 +98,6 @@ export const videoApi = {
 
   getFrameBlob: async (filename: string, frameIndex: number, signal?: AbortSignal) => {
     const response = await axios.get(`${API_URL}/video/frame/${filename}/${frameIndex}`, {
-      responseType: 'blob',
-      signal
-    });
-    return URL.createObjectURL(response.data);
-  },
-
-  getPreview: async (config: {
-    filename: string;
-    frame_index: number;
-    roi: number[];
-  }, signal?: AbortSignal) => {
-    const response = await axios.post(`${API_URL}/video/preview`, config, {
       responseType: 'blob',
       signal
     });

@@ -143,7 +143,6 @@ def test_blur_preview_applies_each_cue_with_its_own_settings(monkeypatch):
     out = blur_preview.generate_blur_preview(
         "unused.mp4",
         0,
-        base,
         cues=[("bottom text", {**base, "y": 190}), ("top text", {**base, "y": 50})],
     )
 
