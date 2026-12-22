@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Upload, AlertCircle, Loader2, Video, FileText, Wand2, X } from 'lucide-react';
+import { Upload, AlertCircle, Loader2, X } from 'lucide-react';
 import { cn } from '../../../shared/lib';
 import { UploadCancelledError, useUploadVideo } from '../mutations/useUploadVideo';
 import { formatExtensions, useVideoExtensions } from '../queries/useAllowedExtensionsQuery';
 import { LibraryPicker } from './LibraryPicker';
 import type { LibraryFile } from '../../../types';
-import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
+import { Button } from '../../../shared/ui';
 import { useTranslation } from '../../../i18n';
 
 export const WelcomeScreen = () => {
@@ -54,108 +54,52 @@ export const WelcomeScreen = () => {
     : t('welcome.dropTitle');
 
   return (
-    <div
-      className="w-full h-full flex flex-col items-center justify-center p-8 bg-bg-deep relative"
-      onDrop={onDrop}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-    >
-      <div className="absolute top-4 right-4 z-20 flex items-center gap-3">
-        <LanguageSwitcher />
-      </div>
-
-      <div
-        className="z-10 flex flex-col items-center w-full max-w-2xl"
-      >
-        <div className="animate-rise-in text-center mb-8 space-y-2">
-          <h1 className="text-3xl font-semibold text-txt-main tracking-tight">
-            {t('welcome.title')}
-          </h1>
-          <p className="text-txt-subtle text-sm max-w-md mx-auto">
-            {t('welcome.subtitle')}
-          </p>
+    <div className="h-full overflow-y-auto grid place-items-center p-6" onDrop={onDrop} onDragOver={onDragOver} onDragLeave={onDragLeave}>
+      <div className="animate-rise-in w-full max-w-[640px] flex flex-col gap-5">
+        <div>
+          <h1 className="text-[26px] font-semibold leading-tight">{t('welcome.title')}</h1>
+          <p className="mt-1.5 text-txt-muted">{t('welcome.subtitle')}</p>
         </div>
 
-        <div
-          style={{ animationDelay: '50ms' }}
+        <label
           className={cn(
-            'animate-rise-in w-full aspect-video rounded-xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 relative overflow-hidden group cursor-pointer',
-            isDragging
-              ? 'border-brand-500 bg-brand-500/5 scale-[1.01]'
-              : 'border-border-strong bg-bg-main hover:border-brand-500/50 hover:bg-bg-hover',
-            errorMsg && 'border-red-500/50 hover:border-red-500/50 bg-red-500/5',
+            'relative flex flex-col items-center gap-2 px-5 py-10 rounded-lg border-[1.5px] border-dashed text-center transition-colors focus-within:outline-2 focus-within:outline-brand-400',
+            isLoading ? 'cursor-wait' : 'cursor-pointer hover:border-brand-500 hover:bg-brand-500/15',
+            isDragging ? 'border-brand-500 bg-brand-500/15' : 'border-border-strong bg-bg-panel',
+            errorMsg && 'border-danger',
           )}
         >
-          <input
-            type="file"
-            accept={acceptString}
-            className="hidden"
-            id="central-upload"
-            disabled={isLoading}
-            onChange={onFileInputChange}
-          />
-          <label
-            htmlFor="central-upload"
-            className={cn(
-              'flex flex-col items-center gap-5 w-full h-full justify-center absolute inset-0 cursor-pointer',
-              isLoading && 'cursor-wait',
-            )}
-          >
-            <div className={cn(
-              'w-16 h-16 rounded-full flex items-center justify-center transition-transform duration-200',
-              isLoading
-                ? 'bg-bg-panel'
-                : 'bg-bg-input group-hover:bg-brand-500 group-hover:text-white text-txt-muted shadow-sm group-hover:shadow-md group-hover:-translate-y-1',
-            )}>
-              {isLoading ? (
-                <Loader2 size={28} className="animate-spin text-brand-500" />
-              ) : (
-                <Upload size={28} />
-              )}
-            </div>
-            <div className="text-center space-y-1.5 px-4 relative z-10">
-              <h2 className="text-lg font-medium text-txt-main">{dropTitle}</h2>
-              <p className={cn('text-xs', isLoading ? 'text-amber-500 animate-pulse font-medium' : 'text-txt-subtle')}>
-                {isLoading ? t('welcome.dropHint') : displayExts}
-              </p>
-              {isLoading && progress < 100 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cancel();
-                  }}
-                  className="inline-flex items-center gap-1.5 mt-3 px-3 py-1 rounded-md text-xs font-medium text-txt-muted bg-bg-panel border border-border-strong hover:text-red-400 hover:border-red-500/50 transition-colors cursor-pointer"
-                >
-                  <X size={12} />
-                  {t('welcome.cancelUpload')}
-                </button>
-              )}
-              {errorMsg && (
-                <div className="flex items-center justify-center gap-1.5 text-red-400 text-xs mt-3 font-medium bg-red-500/10 py-1 px-3 rounded border border-red-500/20">
-                  <AlertCircle size={14} />
-                  {errorMsg}
-                </div>
-              )}
-            </div>
-          </label>
-        </div>
+          <input type="file" accept={acceptString} className="sr-only" disabled={isLoading} onChange={onFileInputChange} />
+          {isLoading ? <Loader2 size={28} className="animate-spin text-brand-500" /> : <Upload size={28} className="text-brand-500" />}
+          <span className="font-semibold">{dropTitle}</span>
+          {!isLoading && <span className="text-[13px] text-txt-muted">{displayExts}</span>}
+          {isLoading && progress < 100 && (
+            <>
+              <span className="w-full max-w-xs h-1.5 rounded-full bg-border-main overflow-hidden">
+                <span className="block h-full bg-brand-500" style={{ width: `${progress}%` }} />
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<X size={14} />}
+                onClick={(e) => {
+                  e.preventDefault();
+                  cancel();
+                }}
+              >
+                {t('welcome.cancelUpload')}
+              </Button>
+            </>
+          )}
+          {errorMsg && (
+            <span role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+              <AlertCircle size={15} />
+              {errorMsg}
+            </span>
+          )}
+        </label>
 
         <LibraryPicker disabled={isLoading} onPick={(file) => void handleFile(file)} />
-
-        <div style={{ animationDelay: '100ms' }} className="animate-rise-in flex flex-wrap justify-center gap-3 mt-8">
-          {[
-            { icon: <FileText size={14} />, text: t('welcome.badgeOcr') },
-            { icon: <Wand2 size={14} />, text: t('welcome.badgeBlur') },
-            { icon: <Video size={14} />, text: t('welcome.badgeSrt') },
-          ].map((badge, i) => (
-            <div key={i} className="flex items-center gap-2 text-xs font-medium text-txt-muted bg-bg-panel border border-border-main px-3 py-1.5 rounded-md shadow-sm">
-              <span className="text-brand-500">{badge.icon}</span>
-              {badge.text}
-            </div>
-          ))}
-        </div>
       </div>
     </div>
   );

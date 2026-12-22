@@ -1,34 +1,36 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: Inter, Segoe UI, sans-serif;
-  --font-mono: JetBrains Mono, Fira Code, monospace;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 
-  --color-bg-deep: #0c0c0c;
-  --color-bg-main: #1e1e1e;
-  --color-bg-panel: #252526;
-  --color-bg-surface: #333333;
-  --color-bg-hover: #2a2d2e;
-  --color-bg-input: #3c3c3c;
-  --color-bg-input-hover: #4b4b4b;
-  --color-bg-track: #18181b;
+  --color-bg-deep: #000000;
+  --color-bg-main: #0f1114;
+  --color-bg-panel: #16191d;
+  --color-bg-surface: #1e2227;
+  --color-bg-hover: #262b31;
+  --color-bg-input: #0f1114;
 
-  --color-brand-400: #4daafc;
-  --color-brand-500: #007acc;
-  --color-brand-600: #005a9e;
-  --color-brand-hover: #005fb8;
-  --color-brand-active: #04395e;
+  /* The accent is light, so text on it is dark (brand-ink). */
+  --color-brand-400: #86b6ff;
+  --color-brand-500: #6aa5ff;
+  --color-brand-ink: #0a1220;
 
-  --color-txt-main: #F0F0F0;
-  --color-txt-muted: #C5C5C5;
-  --color-txt-dim: #9E9E9E;
-  --color-txt-subtle: #858585;
+  --color-txt-main: #e8eaed;
+  --color-txt-muted: #a3abb5;
 
-  --color-border-main: #333333;
-  --color-border-strong: #454545;
-  --color-border-hover: #6b6b6b;
+  --color-border-main: #2b3037;
+  --color-border-strong: #3a414a;
 
-  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.2);
+  --color-ok: #62c796;
+  --color-warn: #f2a65a;
+  --color-danger: #f27d86;
+
+  --color-track-0: #6aa5ff;
+  --color-track-1: #4fd1c5;
+  --color-track-2: #f0a6ca;
+
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.4);
 
   --animate-rise-in: rise-in 0.3s ease-out backwards;
   @keyframes rise-in {
@@ -42,26 +44,23 @@
 @layer base {
   body {
     @apply m-0 p-0 font-sans antialiased overflow-hidden bg-bg-main text-txt-main;
-    line-height: 1.6;
+    line-height: 1.45;
   }
 
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
   }
-  ::-webkit-scrollbar-track {
-    @apply bg-bg-main;
-  }
   ::-webkit-scrollbar-thumb {
-    background: #424242;
-    @apply border-2 border-bg-main;
+    @apply rounded-full bg-border-strong border-2 border-solid border-bg-panel;
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #4f4f4f;
+
+  button:not(:disabled), summary {
+    cursor: pointer;
   }
 
   /* Keyboard focus is always visible; mouse clicks do not leave rings. */
-  :where(button, [role="button"], [role="separator"], a, input, textarea, select):focus-visible {
+  :where(button, [role="button"], [role="separator"], a, input, textarea, select, summary):focus-visible {
     outline: 2px solid var(--color-brand-400);
     outline-offset: 1px;
   }
@@ -72,17 +71,18 @@
       transition-duration: 0.01ms !important;
     }
   }
-
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none;
-  }
-  .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
 }
 
-.ReactCrop__crop-selection {
-  @apply border-2 border-brand-500;
-  box-shadow: 0 0 0 9999em rgba(0, 0, 0, 0.6);
+/* Region box on the frame; --track is the color of the current track. */
+.ReactCrop {
+  --rc-drag-handle-size: 14px;
+  --rc-drag-handle-bg-colour: #ffffff;
+}
+.ReactCrop .ReactCrop__crop-selection {
+  border: 2px solid var(--track);
+  background-image: none;
+}
+.ReactCrop .ReactCrop__drag-handle {
+  border: 2px solid var(--track);
+  border-radius: 3px;
 }

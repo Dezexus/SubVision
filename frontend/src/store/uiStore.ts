@@ -3,15 +3,26 @@ import type { ToastMessage } from '../types';
 
 export interface UIState {
   toasts: ToastMessage[];
+  /** Subtitle list: every cue of the current track, or only the doubtful ones. */
+  cueFilter: 'all' | 'review';
+  /** Cue whose text field takes the focus as soon as the list shows it. */
+  focusCueId: number | null;
 }
 
 export interface UIActions {
   addToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   removeToast: (id: string) => void;
+  setCueFilter: (filter: UIState['cueFilter']) => void;
+  setFocusCueId: (id: number | null) => void;
 }
 
 export const useUIStore = create<UIState & UIActions>((set) => ({
   toasts: [],
+  cueFilter: 'all',
+  focusCueId: null,
+
+  setCueFilter: (cueFilter) => set({ cueFilter }),
+  setFocusCueId: (focusCueId) => set({ focusCueId }),
 
   addToast: (message, type = 'info') => {
     const id = crypto.randomUUID();

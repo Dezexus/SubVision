@@ -1,93 +1,53 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Video, RotateCcw, Wand2, ScanLine, Droplet, Gauge, Loader2, Square, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, CheckCircle2, Download, Loader2, Move } from 'lucide-react';
 import { useVideoStore } from '../../../store/videoStore';
 import { useProcessingStore } from '../../../store/processingStore';
-import { allTrackSettings, LINKED_KEYS, settingsForTrack, useBlurStore } from '../../../store/blurStore';
+import { allTrackSettings, settingsForTrack, useBlurStore } from '../../../store/blurStore';
 import { useTrackLabel } from '../../../hooks/useTrackLabel';
-import { Slider, Button, Switch } from '../../../shared/ui';
-import { cn, countTracks, subtitleAt, trackColor, trackOf } from '../../../shared/lib';
+import { Button, Disclosure, Field, Hint, LinkButton, Notice, Segmented, SidePanel, Slider } from '../../../shared/ui';
+import { cn, countTracks, downloadFile, exportStem, exportWithSuffix, subtitleAt, trackOf } from '../../../shared/lib';
 import { calculateTextRect, PLACEHOLDER_TEXT } from '../../../shared/lib/textGeometry';
+import { JobProgress } from '../../../components/JobProgress';
 import { useBlurPreview } from '../hooks/useBlurPreview';
 import { useStartBlurRender } from '../mutations/useStartBlurRender';
-import { useStopBlurRender } from '../mutations/useStopBlurRender';
 import { useDefaultBlurSettingsQuery } from '../queries/useDefaultBlurSettingsQuery';
 import { useTranslation } from '../../../i18n';
 import type { BlurSettings } from '../../../types';
 
-const isLinked = (key: string): boolean => (LINKED_KEYS as readonly string[]).includes(key);
-
-/**
- * Control panel for configuring and starting the smart blur rendering process.
- */
+/** Removal stage: how to remove the text and where; the zones themselves are on the frame. */
 export const BlurControlPanel = () => {
   const { t } = useTranslation();
+  const label = useTrackLabel();
   const metadata = useVideoStore((s) => s.metadata);
   const clientId = useVideoStore((s) => s.clientId);
   const currentFrameIndex = useVideoStore((s) => s.currentFrameIndex);
   const rois = useVideoStore((s) => s.rois);
   const activeTrack = useVideoStore((s) => s.activeTrack);
-  const label = useTrackLabel();
 
   const isProcessing = useProcessingStore((s) => s.isProcessing);
-  const activeBlurJobId = useProcessingStore((s) => s.activeBlurJobId);
   const renderedVideoUrl = useProcessingStore((s) => s.renderedVideoUrl);
   const updateProgress = useProcessingStore((s) => s.updateProgress);
   const subtitles = useProcessingStore((s) => s.subtitles);
 
-  const trackState = useBlurStore(
-    useShallow((s) => ({ trackSettings: s.trackSettings, defaultBlurSettings: s.defaultBlurSettings })),
-  );
-  const storeDefaults = useBlurStore((s) => s.defaultBlurSettings);
+  const trackState = useBlurStore(useShallow((s) => ({
+    trackSettings: s.trackSettings, defaultBlurSettings: s.defaultBlurSettings, shared: s.shared,
+  })));
+  const storeDefaults = trackState.defaultBlurSettings;
   const setTrackSettings = useBlurStore((s) => s.setTrackSettings);
   const setDefaultBlurSettings = useBlurStore((s) => s.setDefaultBlurSettings);
   const resetTrack = useBlurStore((s) => s.resetTrack);
+  const setShared = useBlurStore((s) => s.setShared);
+  const setPositioned = useBlurStore((s) => s.setPositioned);
   const setBlurPreviewUrl = useBlurStore((s) => s.setBlurPreviewUrl);
-  const linkAppearance = useBlurStore((s) => s.linkAppearance);
-  const setLinkAppearance = useBlurStore((s) => s.setLinkAppearance);
 
   const trackCount = countTracks(rois.length, subtitles);
   const track = Math.min(activeTrack, trackCount - 1);
-  const blurSettings = settingsForTrack(trackState, track);
-  const linked = linkAppearance && trackCount > 1;
-
-  /** Apply a change: linked keys go to every track, the rest to the current one. */
-  const setBlurSettings = (updates: Partial<BlurSettings>) => {
-    const own: Partial<BlurSettings> = {};
-    const shared: Partial<BlurSettings> = {};
-    for (const [key, value] of Object.entries(updates)) {
-      Object.assign(linked && isLinked(key) ? shared : own, { [key]: value });
-    }
-    if (Object.keys(own).length) setTrackSettings(track, own);
-    if (Object.keys(shared).length) {
-      for (let i = 0; i < trackCount; i++) setTrackSettings(i, shared);
-    }
-  };
-
-  // One output file, so one quality: keep it equal on every track.
-  const handleQualityChange = (quality: BlurSettings['quality']) => {
-    for (let i = 0; i < trackCount; i++) setTrackSettings(i, { quality });
-  };
-
-  const pickLinked = (settings: BlurSettings): Partial<BlurSettings> =>
-    Object.fromEntries(LINKED_KEYS.map((key) => [key, settings[key]]));
-
-  const handleLinkChange = (value: boolean) => {
-    setLinkAppearance(value);
-    // Turning it on makes every track look like the current one.
-    if (value) {
-      const shared = pickLinked(settingsForTrack(useBlurStore.getState(), track));
-      for (let i = 0; i < trackCount; i++) if (i !== track) setTrackSettings(i, shared);
-    }
-  };
-
-  // Tracks the user positioned; the others follow their ROI (bottom edge, center).
-  const userPositioned = useRef(new Set<number>());
+  const settings = settingsForTrack(trackState, track);
 
   const { data: defaultBlurSettings } = useDefaultBlurSettingsQuery();
-  const { isPreviewUpdating } = useBlurPreview(metadata, trackState, blurSettings, subtitles, currentFrameIndex, setBlurPreviewUrl);
+  const { isPreviewUpdating } = useBlurPreview(metadata, trackState, settings, subtitles, currentFrameIndex, setBlurPreviewUrl);
   const { execute: startBlurRender } = useStartBlurRender();
-  const { execute: stopBlurRender } = useStopBlurRender();
 
   const videoHeight = metadata?.height || 1080;
   const videoWidth = metadata?.width || 1920;
@@ -112,27 +72,25 @@ export const BlurControlPanel = () => {
 
   /** Switch alignment without moving the zone: re-anchor at its current edge. */
   const handleAlignChange = (align: BlurSettings['align']) => {
-    if (align === blurSettings.align || !metadata) return;
+    if (align === settings.align || !metadata) return;
     const time = currentFrameIndex / metadata.fps;
     const cue = subtitleAt(subtitles.filter((s) => trackOf(s) === track), time);
-    const rect = calculateTextRect(cue?.text ?? PLACEHOLDER_TEXT, videoWidth, videoHeight, blurSettings);
+    const rect = calculateTextRect(cue?.text.trim() || PLACEHOLDER_TEXT, videoWidth, videoHeight, settings);
     const anchor = align === 'left' ? rect.x : align === 'right' ? rect.x + rect.w : rect.x + rect.w / 2;
     setTrackSettings(track, { align, x_offset: clampOffset(anchor - videoWidth / 2) });
   };
 
   // (Re)apply server defaults once they load or after a project reset cleared them.
   useEffect(() => {
-    if (defaultBlurSettings && !storeDefaults) {
-      setDefaultBlurSettings(defaultBlurSettings);
-      userPositioned.current.clear();
-    }
+    if (defaultBlurSettings && !storeDefaults) setDefaultBlurSettings(defaultBlurSettings);
   }, [defaultBlurSettings, storeDefaults, setDefaultBlurSettings]);
 
+  // Zones the user has not placed follow their regions.
   useEffect(() => {
     if (!metadata || !storeDefaults) return;
     rois.forEach((_, i) => {
       const position = positionFromRoi(i);
-      if (!position || userPositioned.current.has(i)) return;
+      if (!position || useBlurStore.getState().positioned[i]) return;
       const current = settingsForTrack(useBlurStore.getState(), i);
       if (current.y !== position.y || (current.x_offset ?? 0) !== position.x_offset) setTrackSettings(i, position);
     });
@@ -140,250 +98,160 @@ export const BlurControlPanel = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rois, metadata, videoHeight, videoWidth, storeDefaults, setTrackSettings]);
 
+  if (!metadata) return null;
+
+  const stem = exportStem(metadata.original_filename, metadata.filename);
+  const resultName = renderedVideoUrl
+    ? exportWithSuffix(stem, `_blurred${renderedVideoUrl.match(/\.[a-z0-9]+$/i)?.[0] || '.mp4'}`)
+    : '';
+
   const handleRender = () => {
-    if (!metadata || !clientId) return;
-    updateProgress(0, metadata.total_frames, t('blur.starting'));
+    updateProgress(0, metadata.total_frames);
+    // A failure is shown by the mutation itself.
     startBlurRender({
       filename: metadata.filename,
       original_filename: metadata.original_filename || metadata.filename,
       client_id: clientId,
-      subtitles: subtitles,
+      subtitles,
       blur_settings: settingsForTrack(trackState, 0),
       track_blur_settings: allTrackSettings(trackState, trackCount),
-    });
+    }).catch(() => {});
   };
 
   const handleReset = () => {
-    const quality = blurSettings.quality;
     resetTrack(track);
-    setTrackSettings(track, { quality });
-    userPositioned.current.delete(track);
+    setPositioned(track, false);
+    if (defaultBlurSettings) {
+      const { mode, sigma, feather } = defaultBlurSettings;
+      setShared({ mode, sigma, feather });
+    }
     const position = positionFromRoi(track);
     if (position) setTrackSettings(track, position);
-    if (linked) {
-      const shared = pickLinked(settingsForTrack(useBlurStore.getState(), track));
-      for (let i = 0; i < trackCount; i++) if (i !== track) setTrackSettings(i, shared);
-    }
   };
 
-  const handleYChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    userPositioned.current.add(track);
-    const newY = videoHeight - Number(e.target.value);
-    setBlurSettings({ y: Math.max(0, Math.min(videoHeight, newY)) });
+  const place = (position: Partial<BlurSettings>) => {
+    setPositioned(track, true);
+    setTrackSettings(track, position);
   };
+  const number = (apply: (value: number) => void) => (e: React.ChangeEvent<HTMLInputElement>) => apply(Number(e.target.value));
 
-  const handleXChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    userPositioned.current.add(track);
-    setBlurSettings({ x_offset: clampOffset(Number(e.target.value)) });
-  };
-
-  return (
-    <div className="flex flex-col h-full bg-bg-main relative">
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 scrollbar-hide">
-        {trackCount > 1 && (
-          <div className={cn('flex items-center gap-2 px-3 py-2 rounded-lg border text-xs', trackColor(track).border, trackColor(track).soft)}>
-            <span className={cn('w-2 h-2 rounded-full shrink-0', trackColor(track).bg)} />
-            <span className="text-txt-subtle">{t('tracks.settingsFor')}</span>
-            <span className="font-semibold text-txt-main truncate">{label(track)}</span>
-          </div>
-        )}
-        {trackCount > 1 && (
-          <div className="bg-bg-panel border border-border-main rounded-xl px-4 py-1.5 shadow-sm">
-            <Switch checked={linkAppearance} onChange={handleLinkChange} label={t('blur.linkTracks')} />
-            <p className="text-[11px] text-txt-subtle pb-1.5">{t('blur.linkTracksHint')}</p>
-          </div>
-        )}
-        <div className="bg-bg-panel border border-border-main rounded-xl p-4 shadow-sm relative overflow-hidden">
-          {/* Reset and the preview spinner live in this header instead of a card of their own. */}
-          <div className="flex items-center gap-2 mb-3">
-            <Wand2 size={16} className="text-brand-500" aria-hidden />
-            <span className="text-xs font-bold text-txt-main tracking-wide">{t('blur.algorithm')}</span>
-            {isPreviewUpdating && (
-              <Loader2 size={13} className="animate-spin text-brand-500" aria-label={t('blur.updating')} />
-            )}
-            <button
-              onClick={handleReset}
-              className="ml-auto inline-flex items-center gap-1.5 text-[11px] font-semibold text-txt-subtle hover:text-txt-main hover:bg-bg-hover px-2 py-1 rounded-md transition-colors"
-              title={t('blur.resetAllTitle')}
-            >
-              <RotateCcw size={12} aria-hidden />
-              {t('blur.resetAll')}
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5 bg-bg-input p-1 rounded-lg border border-border-strong">
-            {([
-              { mode: 'blur' as const, label: t('blur.modeBlur') },
-              { mode: 'hybrid' as const, label: t('blur.modeHybrid') },
-            ]).map(({ mode, label }) => (
-              <button
-                key={mode}
-                onClick={() => setBlurSettings({ mode })}
-                className={cn(
-                  "text-[11px] py-2 font-bold rounded-md transition-all duration-200",
-                  blurSettings.mode === mode
-                    ? "bg-brand-500 text-white shadow-sm"
-                    : "text-txt-subtle hover:text-txt-muted hover:bg-bg-hover"
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="bg-bg-panel border border-border-main rounded-xl p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold text-txt-main tracking-wide mb-4">
-            <ScanLine size={16} className="text-green-500" /> {t('blur.targetArea')}
-          </div>
-          <div className="space-y-5">
-            <Slider
-              label={t('blur.verticalPosition')}
-              max={videoHeight}
-              value={videoHeight - blurSettings.y}
-              onChange={handleYChange}
-            />
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold text-txt-muted">{t('blur.align')}</div>
-              <div role="radiogroup" aria-label={t('blur.align')} className="grid grid-cols-3 gap-1.5 bg-bg-input p-1 rounded-lg border border-border-strong">
-                {([
-                  { align: 'left' as const, icon: AlignLeft, label: t('blur.alignLeft') },
-                  { align: 'center' as const, icon: AlignCenter, label: t('blur.alignCenter') },
-                  { align: 'right' as const, icon: AlignRight, label: t('blur.alignRight') },
-                ]).map(({ align, icon: Icon, label: text }) => (
-                  <button
-                    key={align}
-                    type="button"
-                    role="radio"
-                    aria-checked={(blurSettings.align ?? 'center') === align}
-                    onClick={() => handleAlignChange(align)}
-                    className={cn(
-                      'flex items-center justify-center gap-1.5 text-[11px] py-1.5 font-semibold rounded-md transition-colors',
-                      (blurSettings.align ?? 'center') === align
-                        ? 'bg-brand-500 text-white shadow-sm'
-                        : 'text-txt-subtle hover:text-txt-muted hover:bg-bg-hover',
-                    )}
-                  >
-                    <Icon size={13} aria-hidden />
-                    {text}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-txt-subtle leading-snug">{t('blur.alignHint')}</p>
-            </div>
-            <Slider
-              label={t('blur.horizontalPosition')}
-              min={-halfWidth}
-              max={halfWidth}
-              value={blurSettings.x_offset ?? 0}
-              onChange={handleXChange}
-            />
-            <Slider
-              label={t('blur.textHeight')}
-              min={10} max={100} step={1}
-              value={blurSettings.font_size}
-              suffix="px"
-              onChange={(e) => setBlurSettings({ font_size: Number(e.target.value) })}
-            />
-            <div className="grid grid-cols-2 gap-4 pt-2 border-t border-border-main/50">
-               <Slider
-                label={t('blur.widthRatio')}
-                min={0.5} max={3.0} step={0.05}
-                value={blurSettings.width_multiplier}
-                suffix="x"
-                onChange={(e) => setBlurSettings({ width_multiplier: Number(e.target.value) })}
-               />
-              <Slider
-                label={t('blur.heightRatio')}
-                min={0.5} max={3.0} step={0.05}
-                value={blurSettings.height_multiplier ?? 1.0}
-                suffix="x"
-                onChange={(e) => setBlurSettings({ height_multiplier: Number(e.target.value) })}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-bg-panel border border-border-main rounded-xl p-4 shadow-sm">
-           <div className="flex items-center gap-2 text-xs font-bold text-txt-main tracking-wide mb-4">
-            <Droplet size={16} className="text-brand-400" /> {t('blur.appearance')}
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Slider
-              label={t('blur.intensity')}
-              max={100}
-               value={blurSettings.sigma}
-              suffix="%"
-              onChange={(e) => setBlurSettings({ sigma: Number(e.target.value) })}
-            />
-            <Slider
-              label={t('blur.edgeSoftness')}
-              max={100}
-               value={blurSettings.feather}
-              suffix="px"
-              onChange={(e) => setBlurSettings({ feather: Number(e.target.value) })}
-            />
-          </div>
-        </div>
-
-        <div className="bg-bg-panel border border-border-main rounded-xl p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold text-txt-main tracking-wide mb-3">
-            <Gauge size={16} className="text-brand-400" aria-hidden /> {t('blur.quality')}
-          </div>
-          <div role="radiogroup" aria-label={t('blur.quality')} className="grid grid-cols-3 gap-1.5 bg-bg-input p-1 rounded-lg border border-border-strong">
-            {([
-              { quality: 'normal' as const, label: t('blur.qualityNormal') },
-              { quality: 'high' as const, label: t('blur.qualityHigh') },
-              { quality: 'max' as const, label: t('blur.qualityMax') },
-            ]).map(({ quality, label: text }) => {
-              const selected = (settingsForTrack(trackState, 0).quality ?? 'normal') === quality;
-              return (
-                <button
-                  key={quality}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => handleQualityChange(quality)}
-                  className={cn(
-                    'text-[11px] py-1.5 font-semibold rounded-md transition-colors',
-                    selected
-                      ? 'bg-brand-500 text-white shadow-sm'
-                      : 'text-txt-subtle hover:text-txt-muted hover:bg-bg-hover',
-                  )}
-                >
-                  {text}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-txt-subtle leading-snug mt-2">{t('blur.qualityHint')}</p>
-          {(metadata?.bit_depth ?? 8) > 8 && (
-            <p className="text-[11px] text-txt-subtle leading-snug mt-2">{t('blur.bitDepthNote', { bits: metadata?.bit_depth ?? 10 })}</p>
-          )}
+  const footer = isProcessing ? <JobProgress /> : renderedVideoUrl ? (
+    <>
+      <div className="flex gap-2.5">
+        <CheckCircle2 size={18} className="shrink-0 mt-px text-ok" aria-hidden />
+        <div className="min-w-0">
+          <p className="font-semibold">{t('blur.ready')}</p>
+          <Hint className="truncate">{resultName}</Hint>
         </div>
       </div>
-      <div className="p-4 border-t border-border-main bg-bg-panel shrink-0">
-        {/* Once the finished video is ready, the job is over — never offer Stop. */}
-        {!isProcessing || !activeBlurJobId || renderedVideoUrl ? (
-          <Button
-            variant="primary"
-            className="w-full py-3.5 text-sm font-bold tracking-wide shadow-lg"
-            icon={<Video size={18} />}
-            onClick={handleRender}
+      <Button icon={<Download size={17} />} onClick={() => downloadFile(renderedVideoUrl, resultName)}>{t('blur.download')}</Button>
+      <div className="flex justify-center">
+        <LinkButton onClick={handleRender}>{t('blur.renderAgain')}</LinkButton>
+      </div>
+    </>
+  ) : (
+    <Button disabled={subtitles.length === 0} onClick={handleRender}>{t('blur.render')}</Button>
+  );
+
+  const methods = [
+    { mode: 'hybrid' as const, title: t('blur.modeHybrid'), text: t('blur.modeHybridHint') },
+    { mode: 'blur' as const, title: t('blur.modeBlur'), text: t('blur.modeBlurHint') },
+  ];
+
+  return (
+    <SidePanel
+      title={t('modes.blur')}
+      aside={isPreviewUpdating && <Loader2 size={15} className="animate-spin text-brand-500" aria-label={t('blur.updating')} />}
+      footer={footer}
+    >
+      <Notice tone="ok" icon={<Move size={18} />} title={trackCount > 1 ? t('blur.zonesTitle') : t('blur.zoneTitle')}>
+        {t('blur.zoneHint')}
+      </Notice>
+
+      <Field label={t('blur.method')}>
+        <div role="radiogroup" aria-label={t('blur.method')} className="flex flex-col gap-2">
+          {methods.map(({ mode, title, text }) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={settings.mode === mode}
+              disabled={isProcessing}
+              onClick={() => setShared({ mode })}
+              className={cn(
+                'px-3 py-2.5 rounded-lg border text-left disabled:opacity-60',
+                settings.mode === mode ? 'border-brand-500 bg-brand-500/15' : 'border-border-main hover:bg-bg-hover',
+              )}
+            >
+              <span className="block font-semibold">{title}</span>
+              <span className="block text-[13px] leading-snug text-txt-muted">{text}</span>
+            </button>
+          ))}
+        </div>
+      </Field>
+
+      <Slider label={t('blur.strength')} max={100} disabled={isProcessing} value={settings.sigma} onChange={number((sigma) => setShared({ sigma }))} />
+      <Slider label={t('blur.softness')} max={100} suffix="px" disabled={isProcessing} value={settings.feather} onChange={number((feather) => setShared({ feather }))} />
+      {trackCount > 1 && <Hint className="-mt-2">{t('blur.sharedHint')}</Hint>}
+
+      <Field label={t('blur.quality')}>
+        <Segmented
+          label={t('blur.quality')}
+          value={settings.quality ?? 'normal'}
+          disabled={isProcessing}
+          onChange={(quality) => setShared({ quality })}
+          options={[
+            { value: 'normal', label: t('blur.qualityNormal') },
+            { value: 'high', label: t('blur.qualityHigh') },
+            { value: 'max', label: t('blur.qualityMax') },
+          ]}
+        />
+        <Hint>{t('blur.qualityHint')}</Hint>
+        {(metadata.bit_depth ?? 8) > 8 && <Hint>{t('blur.bitDepthNote', { bits: metadata.bit_depth ?? 10 })}</Hint>}
+      </Field>
+
+      <Disclosure label={trackCount > 1 ? t('blur.exactFor', { name: label(track) }) : t('blur.exact')}>
+        <Field label={t('blur.align')}>
+          <Segmented
+            label={t('blur.align')}
+            value={settings.align ?? 'center'}
             disabled={isProcessing}
-          >
-            {t('blur.startRender')}
-          </Button>
-        ) : (
-          <Button
-            variant="danger"
-            className="w-full py-3.5 text-sm font-bold tracking-wide shadow-lg"
-            icon={<Square size={18} fill="currentColor" />}
-            onClick={() => stopBlurRender()}
-          >
-            {t('blur.stopRender')}
-          </Button>
-        )}
-     </div>
-    </div>
+            onChange={handleAlignChange}
+            options={[
+              { value: 'left', label: t('blur.alignLeft'), icon: <AlignLeft size={15} aria-hidden /> },
+              { value: 'center', label: t('blur.alignCenter'), icon: <AlignCenter size={15} aria-hidden /> },
+              { value: 'right', label: t('blur.alignRight'), icon: <AlignRight size={15} aria-hidden /> },
+            ]}
+          />
+          <Hint>{t('blur.alignHint')}</Hint>
+        </Field>
+        <Slider
+          label={t('blur.vertical')} max={videoHeight} suffix="px" disabled={isProcessing}
+          value={videoHeight - settings.y}
+          onChange={number((v) => place({ y: Math.max(0, Math.min(videoHeight, videoHeight - v)) }))}
+        />
+        <Slider
+          label={t('blur.horizontal')} min={-halfWidth} max={halfWidth} suffix="px" disabled={isProcessing}
+          value={settings.x_offset ?? 0}
+          onChange={number((v) => place({ x_offset: clampOffset(v) }))}
+        />
+        <Slider
+          label={t('blur.textHeight')} min={10} max={200} step={1} suffix="px" disabled={isProcessing}
+          value={settings.font_size}
+          onChange={number((font_size) => setTrackSettings(track, { font_size }))}
+        />
+        <Slider
+          label={t('blur.width')} min={0.2} max={5} step={0.05} suffix="×" disabled={isProcessing}
+          value={Number(settings.width_multiplier.toFixed(2))}
+          onChange={number((width_multiplier) => setTrackSettings(track, { width_multiplier }))}
+        />
+        <Slider
+          label={t('blur.height')} min={0.2} max={5} step={0.05} suffix="×" disabled={isProcessing}
+          value={Number((settings.height_multiplier ?? 1.5).toFixed(2))}
+          onChange={number((height_multiplier) => setTrackSettings(track, { height_multiplier }))}
+        />
+      </Disclosure>
+      <LinkButton className="self-start" disabled={isProcessing} onClick={handleReset}>{t('blur.reset')}</LinkButton>
+    </SidePanel>
   );
 };

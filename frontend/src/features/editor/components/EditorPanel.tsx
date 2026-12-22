@@ -1,109 +1,60 @@
 /**
- * Center column: stage tabs, track switcher, then the stage's own view.
+ * Center column, the same on every stage: the frame and the timeline under it.
  */
-import { ChevronDown, ChevronUp, Cpu } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { VideoCanvas } from './VideoCanvas';
-import { FilterPreview } from './FilterPreview';
-import { WelcomeScreen } from './WelcomeScreen';
+import { usePlayer } from '../hooks/usePlayer';
 import { Timeline } from '../../timeline';
-import { PreviewMode } from './PreviewMode';
-import { GlobalProgress } from '../../../components/GlobalProgress';
-import { TrackSwitcher } from '../../../components/TrackSwitcher';
-import { WorkspaceTabs } from '../../../components/WorkspaceTabs';
-import { NewProjectButton } from '../../../components/NewProjectButton';
 import { useVideoStore } from '../../../store/videoStore';
-import { useLayoutStore } from '../../../store/layoutStore';
-import { useWorkspaceMode } from '../../../store/workspace';
 import { useGlobalKeydown } from '../../../shared/lib';
-import { useTranslation } from '../../../i18n';
-
-const AlgoPreview = () => {
-  const { t } = useTranslation();
-  const open = useLayoutStore((s) => s.algoPreviewOpen);
-  const toggle = useLayoutStore((s) => s.toggleAlgoPreview);
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={false}
-        className="shrink-0 w-full flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border-main bg-bg-main text-xs text-txt-subtle hover:text-txt-main hover:bg-bg-hover transition-colors"
-      >
-        <Cpu size={14} aria-hidden />
-        {t('preview.show')}
-        <ChevronDown size={14} className="ml-auto" aria-hidden />
-      </button>
-    );
-  }
-
-  return (
-    <div className="shrink-0 h-[126px] w-full relative">
-      <FilterPreview />
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded
-        title={t('preview.hide')}
-        aria-label={t('preview.hide')}
-        className="absolute top-2 right-2 z-10 p-1 rounded-md text-txt-subtle hover:text-txt-main hover:bg-bg-hover transition-colors"
-      >
-        <ChevronUp size={14} />
-      </button>
-    </div>
-  );
-};
 
 export const EditorPanel = () => {
-  const file = useVideoStore((s) => s.file);
-  const metadata = useVideoStore((s) => s.metadata);
   const setCurrentFrame = useVideoStore((s) => s.setCurrentFrame);
-  const mode = useWorkspaceMode();
+  const player = usePlayer();
+
+  // Browsers match :focus-visible on a clicked button as soon as a key is
+  // pressed, so remember whether the focus was really moved with Tab.
+  const tabbed = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') tabbed.current = true;
+    };
+    const onPointer = () => { tabbed.current = false; };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, []);
 
   useGlobalKeydown((e) => {
-    if (e.code === 'ArrowLeft') {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Arrows belong to a focused slider handle or panel divider.
+    const onWidget = e.target instanceof HTMLElement && e.target.matches('[role="separator"]');
+    if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !onWidget) {
       e.preventDefault();
-      setCurrentFrame((f) => Math.max(0, f - 1));
-    } else if (e.code === 'ArrowRight' && metadata) {
+      const last = (useVideoStore.getState().metadata?.total_frames ?? 1) - 1;
+      const step = e.code === 'ArrowLeft' ? -1 : 1;
+      setCurrentFrame((frame) => Math.max(0, Math.min(last, frame + step)));
+    } else if (e.code === 'Space') {
+      // A button reached with the keyboard keeps its own Space.
+      if (tabbed.current && e.target instanceof HTMLElement && e.target.matches('button, summary')) return;
       e.preventDefault();
-      setCurrentFrame((f) => Math.min(metadata.total_frames - 1, f + 1));
+      if (!e.repeat) player.toggle();
     }
   });
 
-  if (!file && !metadata) {
-    return (
-      <div className="w-full h-full border border-border-main rounded-xl bg-bg-deep overflow-hidden shadow-2xl flex items-center justify-center">
-        <WelcomeScreen />
-      </div>
-    );
-  }
-
   return (
-    <div className="w-full h-full min-h-0 relative flex flex-col gap-3">
-      <GlobalProgress />
-      <div className="shrink-0 flex items-start gap-3 flex-wrap">
-        <WorkspaceTabs />
-        <div className="flex-1 min-w-0">
-          <TrackSwitcher />
-        </div>
-        <NewProjectButton />
-      </div>
-
-      {mode === 'edit' ? (
-        <div className="flex-1 min-h-0 relative overflow-hidden">
-          <PreviewMode />
-        </div>
-      ) : (
-        <>
-          <div className="flex-1 relative flex items-center justify-center overflow-hidden min-h-0">
-            <VideoCanvas />
-          </div>
-          {mode === 'ocr' && <AlgoPreview />}
-          <div className="shrink-0">
-            <Timeline />
-          </div>
-        </>
-      )}
+    <div className="w-full h-full min-h-0 flex flex-col gap-3 p-4">
+      <VideoCanvas player={player} />
+      <Timeline
+        isPlaying={player.isPlaying}
+        onPlayPause={player.toggle}
+        getPlaybackTime={player.getPlaybackTime}
+        autoPause={player.autoPause}
+        onAutoPauseChange={player.setAutoPause}
+      />
     </div>
   );
 };

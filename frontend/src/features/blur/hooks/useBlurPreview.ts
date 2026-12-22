@@ -116,6 +116,8 @@ export const useBlurPreview = (
       return;
     }
 
+    // Never show the preview of another frame or of old settings.
+    setBlurPreviewUrl(null);
     setIsPreviewUpdating(true);
 
     debounceTimerRef.current = setTimeout(async () => {

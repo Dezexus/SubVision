@@ -3,6 +3,8 @@ import type { SubtitleItem } from '../types';
 import { trackOf } from '../shared/lib/tracks';
 
 const HISTORY_LIMIT = 50;
+const NEW_CUE_SECONDS = 2;
+const MIN_NEW_CUE_SECONDS = 0.2;
 const STORAGE_KEY = 'subvision_subtitles';
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -54,6 +56,15 @@ interface ProcessingState {
   addSubtitle: (sub: SubtitleItem) => void;
   /** User edit: patches the current item by id and marks it edited. */
   updateSubtitle: (id: number, patch: SubtitlePatch) => void;
+  /** The text of a doubtful cue is right as it is. */
+  confirmSubtitle: (id: number) => void;
+  /**
+   * New empty cue at `start`, up to 2 s long, ending before the next cue of the
+   * track and `limit`. Returns its id, or why there is no room.
+   */
+  insertSubtitle: (track: number, start: number, limit: number) => number | 'occupied' | 'tight';
+  /** Drop every cue as one undoable step (a new recognition starts). */
+  clearSubtitles: () => void;
   deleteSubtitle: (id: number) => void;
   /** Drop a track's cues and shift later tracks down (one undoable step). */
   removeTrack: (track: number) => void;
@@ -135,6 +146,36 @@ export const useProcessingStore = create<ProcessingState>()((set, get) => ({
     );
     set({ subtitles: newSubs });
     persistSubtitles(newSubs);
+  },
+
+  confirmSubtitle: (id) => {
+    get().saveHistory();
+    const newSubs = get().subtitles.map((s) => (s.id === id ? { ...s, verified: true } : s));
+    set({ subtitles: newSubs });
+    persistSubtitles(newSubs);
+  },
+
+  insertSubtitle: (track, start, limit) => {
+    const subs = get().subtitles;
+    const own = subs.filter((s) => trackOf(s) === track);
+    if (own.some((s) => start >= s.start && start < s.end)) return 'occupied';
+    const end = own.reduce((min, s) => (s.start > start ? Math.min(min, s.start) : min), Math.min(start + NEW_CUE_SECONDS, limit));
+    if (end - start < MIN_NEW_CUE_SECONDS) return 'tight';
+
+    get().saveHistory();
+    const id = subs.reduce((max, s) => Math.max(max, s.id), 0) + 1;
+    const newSubs = [...subs, { id, track, start, end, text: '', conf: 1, isEdited: true }]
+      .sort((a, b) => a.start - b.start);
+    set({ subtitles: newSubs });
+    persistSubtitles(newSubs);
+    return id;
+  },
+
+  clearSubtitles: () => {
+    if (get().subtitles.length === 0) return;
+    get().saveHistory();
+    set({ subtitles: [] });
+    persistSubtitles([]);
   },
 
   deleteSubtitle: (id) => {

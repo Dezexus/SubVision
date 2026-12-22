@@ -1,178 +1,183 @@
-import { useEffect, useRef } from 'react';
-import { Play, Square, ChevronLeft, ChevronRight, Settings2, Crop } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { ArrowRight, Check, CheckCircle2, Crop } from 'lucide-react';
 import { useVideoStore } from '../../../store/videoStore';
 import { useProcessingStore } from '../../../store/processingStore';
-import { useBlurStore } from '../../../store/blurStore';
-import { useLayoutStore } from '../../../store/layoutStore';
-import { useConfigStore, defaultConfig } from '../../../store/configStore';
-import { GlassPanel, Button } from '../../../shared/ui';
-import { PresetSelector } from './PresetSelector';
-import { AdvancedSettings } from './AdvancedSettings';
-import { BlurControlPanel } from '../../blur';
+import { useConfigStore } from '../../../store/configStore';
+import { useUIStore } from '../../../store/uiStore';
+import { setWorkspaceMode } from '../../../store/workspace';
+import { Button, ConfirmDialog, Disclosure, Hint, LinkButton, Notice, SidePanel, Slider } from '../../../shared/ui';
+import { cueFrame, needsReview, trackOf } from '../../../shared/lib';
+import { JobProgress } from '../../../components/JobProgress';
+import { ImportSrtButton } from '../../results';
 import { useStartOcr } from '../mutations/useStartOcr';
-import { useStopOcr } from '../mutations/useStopOcr';
 import { useDefaultProcessConfigQuery } from '../queries/useDefaultProcessConfigQuery';
+import { useLanguagesQuery } from '../queries/useLanguagesQuery';
 import { useTranslation } from '../../../i18n';
-import type { ProcessConfig } from '../../../types';
+import { useTrackLabel } from '../../../hooks/useTrackLabel';
+import type { Roi } from '../../../types';
 
-/**
- * Left column: OCR settings in the recognition stage, blur settings in the removal stage.
- */
+/** Paddle language codes that are not ISO codes. */
+const ISO_CODES: Record<string, string> = { ch: 'zh', german: 'de', korean: 'ko', japan: 'ja' };
+
+/** Language name in the interface language. */
+function languageName(code: string, fallback: string, locale: string): string {
+  const name = new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(ISO_CODES[code] ?? code);
+  return name ? name[0].toUpperCase() + name.slice(1) : fallback;
+}
+
+const isSet = (roi: Roi | undefined): roi is Roi => !!roi && roi[2] > 0 && roi[3] > 0;
+
+/** Recognition stage: where the subtitles are, their language, and the start. */
 export const SettingsPanel = () => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const label = useTrackLabel();
+  const selectId = useId();
   const metadata = useVideoStore((s) => s.metadata);
   const clientId = useVideoStore((s) => s.clientId);
   const rois = useVideoStore((s) => s.rois);
+  const activeTrack = useVideoStore((s) => s.activeTrack);
+  const setActiveTrack = useVideoStore((s) => s.setActiveTrack);
+  const setCurrentFrame = useVideoStore((s) => s.setCurrentFrame);
+  const subtitles = useProcessingStore((s) => s.subtitles);
   const isProcessing = useProcessingStore((s) => s.isProcessing);
-  const activeOcrJobId = useProcessingStore((s) => s.activeOcrJobId);
-  const activeBlurJobId = useProcessingStore((s) => s.activeBlurJobId);
-  const isBlurMode = useBlurStore((s) => s.isBlurMode);
-  const isCollapsed = useLayoutStore((s) => s.leftCollapsed);
-  const toggleCollapsed = useLayoutStore((s) => s.toggleCollapsed);
+  const setCueFilter = useUIStore((s) => s.setCueFilter);
   const config = useConfigStore((s) => s.config);
   const setConfig = useConfigStore((s) => s.setConfig);
+  const applyDefaults = useConfigStore((s) => s.applyDefaults);
 
   const { execute: startOcr } = useStartOcr();
-  const { execute: stopOcr } = useStopOcr();
   const { data: serverDefaults } = useDefaultProcessConfigQuery();
-  const configInitialized = useRef(false);
+  const { data: languages = [{ code: 'en', name: 'English' }] } = useLanguagesQuery();
+  const [confirmRestart, setConfirmRestart] = useState(false);
 
   useEffect(() => {
-    if (serverDefaults && !configInitialized.current) {
-      setConfig(serverDefaults);
-      configInitialized.current = true;
+    if (serverDefaults) applyDefaults(serverDefaults);
+  }, [serverDefaults, applyDefaults]);
+
+  if (!metadata) return null;
+
+  const many = rois.length > 1;
+  const roi = rois[activeTrack];
+  // Without a box a region would mean the whole frame: slow and full of noise.
+  const missing = rois.findIndex((r) => !isSet(r));
+  const doubtful = subtitles.filter(needsReview);
+
+  const start = () => {
+    setConfirmRestart(false);
+    if (missing >= 0) return;
+    // A failure is shown by the mutation itself.
+    startOcr({ ...config, filename: metadata.filename, client_id: clientId, roi: rois[0], rois }).catch(() => {});
+  };
+
+  const goToEdit = () => {
+    setCueFilter(doubtful.length > 0 ? 'review' : 'all');
+    const first = doubtful.find((s) => trackOf(s) === activeTrack) ?? doubtful[0];
+    if (first) {
+      setActiveTrack(trackOf(first));
+      setCurrentFrame(cueFrame(first, metadata.fps));
     }
-  }, [serverDefaults, setConfig]);
-
-  const uiDefaults = serverDefaults ?? defaultConfig;
-
-  // Without a box the first region means "whole frame": slow and full of noise.
-  const hasRegion = rois[0]?.[2] > 0 && rois[0]?.[3] > 0;
-  const hasActiveJob = !!activeOcrJobId || !!activeBlurJobId;
-  const startDisabled = !metadata || hasActiveJob || !hasRegion;
-  const startHint = !hasRegion ? t('settings.noRegion') : undefined;
-
-  const handleStart = () => {
-    if (!metadata || !clientId || !hasRegion) return;
-    const processConfig: ProcessConfig = {
-      filename: metadata.filename,
-      client_id: clientId,
-      roi: rois[0],
-      rois,
-      preset: config.preset || '⚖️ Balance',
-      languages: config.languages || 'en',
-      step: config.step,
-      conf_threshold: config.conf_threshold,
-      smart_skip: config.smart_skip,
-      motion_mse_thresh: config.motion_mse_thresh,
-      gap_tolerance: config.gap_tolerance,
-    };
-    startOcr(processConfig);
+    setWorkspaceMode('edit');
   };
 
-  const handleStop = () => {
-    stopOcr();
-  };
+  const regionHint = missing >= 0 && (many ? t('ocr.regionMissing', { name: label(missing) }) : t('ocr.regionFirst'));
+
+  const footer = isProcessing ? <JobProgress /> : subtitles.length > 0 ? (
+    <>
+      <div className="flex gap-2.5">
+        <CheckCircle2 size={18} className="shrink-0 mt-px text-ok" aria-hidden />
+        <div>
+          <p className="font-semibold">{t('ocr.found', { count: subtitles.length })}</p>
+          <p className={doubtful.length > 0 ? 'text-[13px] text-warn' : 'text-[13px] text-txt-muted'}>
+            {doubtful.length > 0 ? t('ocr.doubtful', { count: doubtful.length }) : t('ocr.allSure')}
+          </p>
+        </div>
+      </div>
+      <Button onClick={goToEdit}>{t('ocr.next')}<ArrowRight size={16} aria-hidden /></Button>
+      <div className="flex justify-center gap-4">
+        <LinkButton disabled={missing >= 0} title={regionHint || undefined} onClick={() => setConfirmRestart(true)}>{t('ocr.again')}</LinkButton>
+      </div>
+    </>
+  ) : (
+    <>
+      <Button disabled={missing >= 0} aria-describedby={regionHint ? 'ocr-start-hint' : undefined} onClick={start}>{t('ocr.start')}</Button>
+      {regionHint && <p id="ocr-start-hint" className="text-center text-[13px] text-txt-muted">{regionHint}</p>}
+      <div className="flex justify-center">
+        <ImportSrtButton label={t('ocr.importTitle')} onImported={() => { setCueFilter('all'); setWorkspaceMode('edit'); }}>
+          {t('ocr.import')}
+        </ImportSrtButton>
+      </div>
+    </>
+  );
 
   return (
-    <GlassPanel className="flex flex-col h-full w-full min-h-0 z-20 bg-bg-main">
-      <div className="p-4 border-b border-border-main flex justify-between items-center bg-bg-panel h-14 shrink-0">
-        {!isCollapsed && (
-          <h2 className="font-bold text-txt-main uppercase tracking-wider text-sm whitespace-nowrap overflow-hidden">
-            {isBlurMode ? t('settings.blurTitle') : t('settings.title')}
-          </h2>
-        )}
-        <button
-          onClick={() => toggleCollapsed('left')}
-          className={`p-2 hover:bg-bg-surface rounded text-txt-dim hover:text-txt-main transition-colors ${isCollapsed ? 'mx-auto' : ''}`}
-          title={isCollapsed ? t('settings.expandPanel') : t('settings.collapsePanel')}
-          aria-label={isCollapsed ? t('settings.expandPanel') : t('settings.collapsePanel')}
-          aria-expanded={!isCollapsed}
+    <SidePanel title={t('modes.ocr')} footer={footer}>
+      {isSet(roi) ? (
+        <Notice tone="ok" icon={<Check size={18} />} title={many ? t('ocr.regionSetFor', { name: label(activeTrack) }) : t('ocr.regionSet')}>
+          {t('ocr.regionSetHint', { w: roi[2], h: roi[3] })}
+        </Notice>
+      ) : (
+        <Notice tone="todo" icon={<Crop size={18} />} title={many ? t('ocr.regionTodoFor', { name: label(activeTrack) }) : t('ocr.regionTodo')}>
+          {t('ocr.regionTodoHint')}
+        </Notice>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor={selectId} className="font-semibold">{t('ocr.language')}</label>
+        <select
+          id={selectId}
+          disabled={isProcessing}
+          value={config.languages}
+          onChange={(e) => setConfig({ languages: e.target.value })}
+          className="h-9 px-2 rounded-lg border border-border-strong bg-bg-main disabled:opacity-45"
         >
-          {isCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-        </button>
+          {languages.map(({ code, name }) => <option key={code} value={code}>{languageName(code, name, locale)}</option>)}
+        </select>
       </div>
 
-      <div className={`flex-1 overflow-y-auto scrollbar-hide bg-bg-main ${isCollapsed ? 'hidden' : 'block'}`}>
-        {isBlurMode ? (
-          <BlurControlPanel />
-        ) : (
-          <div className="p-5 space-y-6">
-            <PresetSelector />
-            <div className="w-full h-px bg-border-main" />
-            <AdvancedSettings
-              config={config}
-              setConfig={setConfig}
-              defaultConfig={uiDefaults}
-            />
-          </div>
-        )}
-      </div>
+      {!many && <Hint>{t('ocr.moreTracks')}</Hint>}
 
-      {isCollapsed && (
-        <div className="flex-1 flex flex-col items-center py-4 space-y-4 bg-bg-main">
-          <div className="w-8 h-8 rounded-full bg-bg-surface flex items-center justify-center text-brand-500 shadow-sm border border-border-strong">
-            <Settings2 size={16} aria-hidden />
-          </div>
+      <Disclosure label={t('ocr.advanced')}>
+        <Slider
+          label={t('ocr.minConfidence')}
+          min={50} max={100} step={1} suffix="%"
+          disabled={isProcessing}
+          value={config.conf_threshold ?? 85}
+          onChange={(e) => setConfig({ conf_threshold: Number(e.target.value) })}
+        />
+        <div className="flex flex-col gap-2">
+          <Slider
+            label={t('ocr.step')}
+            min={1} max={10} step={1}
+            disabled={isProcessing}
+            value={config.step ?? 3}
+            onChange={(e) => setConfig({ step: Number(e.target.value) })}
+          />
+          <Hint>{t('ocr.stepHint')}</Hint>
         </div>
-      )}
+        <label className="flex gap-2.5">
+          <input
+            type="checkbox"
+            disabled={isProcessing}
+            checked={config.smart_skip ?? true}
+            onChange={(e) => setConfig({ smart_skip: e.target.checked })}
+            className="shrink-0 w-[18px] h-[18px] mt-px accent-brand-500"
+          />
+          <span>
+            <span className="font-semibold">{t('ocr.skipStatic')}</span>
+            <Hint>{t('ocr.skipStaticHint')}</Hint>
+          </span>
+        </label>
+      </Disclosure>
 
-      {!isBlurMode && !isCollapsed && (
-        <div className="p-5 border-t border-border-main bg-bg-panel shrink-0 space-y-2.5">
-          {!isProcessing ? (
-            <Button
-              onClick={handleStart}
-              variant="success"
-              className="w-full py-3.5 text-base font-semibold shadow-lg"
-              icon={<Play size={20} fill="currentColor" />}
-              disabled={startDisabled}
-              aria-describedby={startHint ? 'ocr-start-hint' : undefined}
-            >
-              {t('settings.start')}
-            </Button>
-          ) : (
-            <Button
-              onClick={handleStop}
-              variant="danger"
-              className="w-full py-3.5 text-base font-semibold shadow-lg"
-              icon={<Square size={20} fill="currentColor" />}
-            >
-              {t('settings.stop')}
-            </Button>
-          )}
-          {!isProcessing && startHint && (
-            <p id="ocr-start-hint" className="flex items-center gap-2 text-xs text-amber-400">
-              <Crop size={14} className="shrink-0" aria-hidden />
-              {startHint}
-            </p>
-          )}
-        </div>
-      )}
-
-      {!isBlurMode && isCollapsed && (
-        <div className="p-3 border-t border-border-main bg-bg-panel flex justify-center shrink-0">
-          {!isProcessing ? (
-            <button
-              onClick={handleStart}
-              disabled={startDisabled}
-              className="p-2.5 bg-brand-500 text-white rounded-full disabled:opacity-50 disabled:grayscale transition-transform hover:scale-105 active:scale-95 shadow-md"
-              title={startHint ?? t('settings.start')}
-              aria-label={t('settings.start')}
-            >
-              <Play size={18} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              onClick={handleStop}
-              className="p-2.5 bg-red-500 text-white rounded-full transition-transform hover:scale-105 active:scale-95 shadow-md animate-pulse"
-              title={t('settings.stop')}
-              aria-label={t('settings.stop')}
-            >
-              <Square size={18} fill="currentColor" />
-            </button>
-          )}
-        </div>
-      )}
-    </GlassPanel>
+      <ConfirmDialog
+        open={confirmRestart}
+        title={t('ocr.againTitle')}
+        description={t('ocr.againText')}
+        confirmLabel={t('ocr.again')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={start}
+        onCancel={() => setConfirmRestart(false)}
+      />
+    </SidePanel>
   );
 };

@@ -20,10 +20,14 @@ export function useStartOcr() {
       return await api.startProcessing(config);
     },
     onMutate: () => {
+      // Drop the numbers of the previous job.
+      useProcessingStore.getState().updateProgress(0, 0);
       setProcessing(true);
       setActiveBlurJobId(null);
     },
     onSuccess: (data) => {
+      // The job is accepted: its cues replace the current ones (undo brings them back).
+      useProcessingStore.getState().clearSubtitles();
       setActiveOcrJobId(data.job_id);
     },
     onError: (err: unknown) => {

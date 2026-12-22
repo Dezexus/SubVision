@@ -3,8 +3,10 @@ import type { OcrSettings } from '../types';
 
 interface ConfigState {
   config: OcrSettings;
+  defaultsApplied: boolean;
   setConfig: (newConfig: Partial<OcrSettings>) => void;
-  resetConfig: () => void;
+  /** Take the server defaults, once per page load: later calls keep the user's choices. */
+  applyDefaults: (defaults: OcrSettings) => void;
 }
 
 export const defaultConfig: OcrSettings = {
@@ -19,13 +21,9 @@ export const defaultConfig: OcrSettings = {
 
 export const useConfigStore = create<ConfigState>((set) => ({
   config: defaultConfig,
+  defaultsApplied: false,
   setConfig: (newConfig) =>
-    set((state) => {
-      const merged = { ...state.config, ...newConfig };
-      if (merged.preset === '🎬 Mixed') {
-        merged.preset = '⚖️ Balance';
-      }
-      return { config: merged };
-    }),
-  resetConfig: () => set({ config: defaultConfig }),
+    set((state) => ({ config: { ...state.config, ...newConfig } })),
+  applyDefaults: (defaults) =>
+    set((state) => (state.defaultsApplied ? {} : { config: { ...state.config, ...defaults }, defaultsApplied: true })),
 }));

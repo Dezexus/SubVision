@@ -39,7 +39,7 @@ export const ConfirmDialog = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onCancel();
       }}
@@ -49,16 +49,16 @@ export const ConfirmDialog = ({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="w-full max-w-md mx-4 rounded-xl bg-bg-panel border border-border-strong shadow-panel p-6 animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-md mx-4 rounded-xl bg-bg-panel border border-border-strong shadow-panel p-6"
       >
         <div className="flex items-start gap-4 mb-6">
-          <div className="shrink-0 w-10 h-10 rounded-full bg-red-500/15 text-red-400 flex items-center justify-center">
+          <div className="shrink-0 w-10 h-10 rounded-full bg-danger/15 text-danger flex items-center justify-center">
             <AlertTriangle size={20} />
           </div>
           <div className="space-y-2">
             <h2 id={titleId} className="text-base font-semibold text-txt-main">{title}</h2>
             <p id={descId} className="text-sm text-txt-muted leading-relaxed">{description}</p>
-            {note && <p className="text-sm text-amber-400">{note}</p>}
+            {note && <p className="text-sm text-warn">{note}</p>}
           </div>
         </div>
         <div className="flex justify-end gap-3">

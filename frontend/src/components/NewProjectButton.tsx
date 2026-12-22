@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { FilePlus2 } from 'lucide-react';
 import { useVideoStore } from '../store/videoStore';
 import { useProcessingStore } from '../store/processingStore';
-import { ConfirmDialog } from '../shared/ui';
+import { Button, ConfirmDialog } from '../shared/ui';
 import { useTranslation } from '../i18n';
 
 /** Deletes the video on the server and resets the project, after a confirmation dialog. */
@@ -25,14 +24,7 @@ export const NewProjectButton = () => {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-txt-muted bg-bg-panel border border-border-main hover:text-red-300 hover:border-red-500/40 transition-colors"
-      >
-        <FilePlus2 size={14} aria-hidden />
-        {t('project.new')}
-      </button>
+      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>{t('project.new')}</Button>
       <ConfirmDialog
         open={open}
         title={t('project.confirmTitle')}

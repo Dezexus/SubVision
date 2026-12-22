@@ -12,8 +12,11 @@ export interface TextRect {
 
 /** Mirrors backend subvision/rendering/geometry.py estimate_text_width. */
 export function estimateTextWidth(text: string, fontSizePx: number, multiplier: number): number {
-  if (!text) return 0;
+  return Math.ceil(textUnits(text) * fontSizePx * multiplier);
+}
 
+/** Approximate text width in units of the font size. */
+function textUnits(text: string): number {
   let width = 0.0;
   for (const char of text) {
     if (/[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af\uff00-\uffef]/.test(char)) {
@@ -30,7 +33,7 @@ export function estimateTextWidth(text: string, fontSizePx: number, multiplier: 
       width += 0.65;
     }
   }
-  return Math.ceil(width * fontSizePx * multiplier);
+  return width;
 }
 
 /** Mirrors backend calculate_text_roi (green frame). */
@@ -86,4 +89,28 @@ export function calculateTextRect(
   const finalH = Math.min(frameHeight - finalY, textH);
 
   return { x: finalX, y: finalY, w: finalW, h: finalH };
+}
+
+/** Inverse of `calculateTextRect`: settings that put the zone of `text` exactly at `rect`. */
+export function settingsFromRect(
+  text: string,
+  frameWidth: number,
+  rect: TextRect,
+  settings: Pick<BlurSettings, 'font_size' | 'align'>,
+): Pick<BlurSettings, 'y' | 'x_offset' | 'width_multiplier' | 'height_multiplier'> {
+  const lines = text.split('\n');
+  const units = Math.max(...lines.map(textUnits));
+  const half = Math.floor(frameWidth / 2);
+  const x_offset = settings.align === 'left'
+    ? rect.x - half
+    : settings.align === 'right'
+      ? rect.x + rect.w - half
+      : rect.x - Math.floor((frameWidth - rect.w) / 2);
+  return {
+    y: rect.y + rect.h,
+    x_offset,
+    // Half a pixel inside, so rounding in calculateTextRect lands on the same size.
+    width_multiplier: units > 0 ? (rect.w - 0.5) / (units * settings.font_size) : 1,
+    height_multiplier: (rect.h + 0.5) / ((settings.font_size + 4) * lines.length),
+  };
 }

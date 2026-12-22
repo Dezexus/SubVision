@@ -18,18 +18,18 @@ const Toast = ({ toast }: { toast: ToastMessage }) => {
   }, [toast.id, toast.type, removeToast]);
 
   const icons = {
-    success: <CheckCircle className="text-green-400" size={18} />,
-    error: <AlertCircle className="text-red-400" size={18} />,
-    info: <Info className="text-brand-400" size={18} />
+    success: <CheckCircle className="text-ok" size={18} />,
+    error: <AlertCircle className="text-danger" size={18} />,
+    info: <Info className="text-brand-500" size={18} />
   };
 
   return (
     <div
       role={toast.type === 'error' ? 'alert' : 'status'}
       className={cn(
-      "flex items-start gap-3 p-4 rounded-lg border shadow-lg bg-bg-panel min-w-[300px] max-w-md animate-in slide-in-from-top-full fade-in duration-300",
-      toast.type === 'error' ? 'border-red-500/30' :
-      toast.type === 'success' ? 'border-green-500/30' : 'border-brand-500/30'
+      "flex items-start gap-3 p-3.5 rounded-lg border shadow-lg bg-bg-panel min-w-[300px] max-w-md animate-rise-in",
+      toast.type === 'error' ? 'border-danger' :
+      toast.type === 'success' ? 'border-border-strong' : 'border-border-strong'
     )}>
       <div className="flex-shrink-0 mt-0.5">
         {icons[toast.type]}
@@ -39,7 +39,7 @@ const Toast = ({ toast }: { toast: ToastMessage }) => {
       </div>
       <button
         onClick={() => removeToast(toast.id)}
-        className="flex-shrink-0 text-txt-muted hover:text-white transition-colors"
+        className="flex-shrink-0 text-txt-muted hover:text-txt-main transition-colors"
         aria-label={translate('common.close')}
       >
         <X size={16} />
@@ -55,7 +55,7 @@ export const ToastContainer = () => {
   const toasts = useUIStore((state) => state.toasts);
 
   return (
-    <div aria-live="polite" className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none">
+    <div aria-live="polite" className="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none">
       {toasts.map((toast) => (
         <div key={toast.id} className="pointer-events-auto">
           <Toast toast={toast} />

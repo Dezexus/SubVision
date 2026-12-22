@@ -75,7 +75,9 @@ function applyFinishState(data: FinishMessage, showToast: boolean): void {
     store.setRenderedVideoUrl(data.download_url);
     if (showToast) addToast(translate('toasts.renderCompleted'), 'success');
   } else if (showToast) {
-    addToast(translate('toasts.processCompleted'), 'success');
+    const empty = kind === 'ocr' && store.subtitles.length === 0 && !data.subtitles?.length;
+    if (empty) addToast(translate('toasts.nothingFound'), 'error');
+    else addToast(translate('toasts.processCompleted'), 'success');
   }
 }
 

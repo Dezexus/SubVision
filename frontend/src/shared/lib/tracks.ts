@@ -12,11 +12,11 @@ export function countTracks(regionCount: number, subtitles: SubtitleItem[]): num
   return count;
 }
 
-/** Tailwind classes per track, shared by the canvas, list and timeline. */
+/** Colors per track, shared by the canvas and the timeline (tokens in index.css). */
 export const TRACK_COLORS = [
-  { text: 'text-sky-400', border: 'border-sky-400', bg: 'bg-sky-400', soft: 'bg-sky-400/15' },
-  { text: 'text-fuchsia-400', border: 'border-fuchsia-400', bg: 'bg-fuchsia-400', soft: 'bg-fuchsia-400/15' },
-  { text: 'text-amber-400', border: 'border-amber-400', bg: 'bg-amber-400', soft: 'bg-amber-400/15' },
+  { border: 'border-track-0', bg: 'bg-track-0', css: 'var(--color-track-0)' },
+  { border: 'border-track-1', bg: 'bg-track-1', css: 'var(--color-track-1)' },
+  { border: 'border-track-2', bg: 'bg-track-2', css: 'var(--color-track-2)' },
 ] as const;
 
 export const trackColor = (track: number) => TRACK_COLORS[track % TRACK_COLORS.length];

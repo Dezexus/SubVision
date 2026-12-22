@@ -29,20 +29,6 @@ export interface LibraryListing {
   files: LibraryFile[];
 }
 
-export interface PresetConfig {
-  step: number;
-  min_conf: number;
-  smart_skip: boolean;
-  motion_mse_thresh?: number;
-  gap_tolerance?: number;
-  min_event_frames_mult?: number;
-}
-
-export interface Preset {
-  id: string;
-  config: PresetConfig;
-}
-
 export interface Language {
   code: string;
   name: string;
@@ -106,6 +92,8 @@ export interface SubtitleItem {
   /** Subtitle region this cue came from; missing means 0. */
   track?: number;
   isEdited?: boolean;
+  /** The user confirmed that a doubtful text is right. */
+  verified?: boolean;
 }
 
 export interface ToastMessage {

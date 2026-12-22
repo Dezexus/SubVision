@@ -1,29 +1,23 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import ReactCrop, { type Crop, type PixelCrop } from 'react-image-crop';
-import { useShallow } from 'zustand/react/shallow';
-import 'react-image-crop/dist/ReactCrop.css';
+import React, { useState } from 'react';
+import ReactCrop, { type Crop, type PercentCrop } from 'react-image-crop';
+import { AlertTriangle, Captions, Eye, Frame, Loader2 } from 'lucide-react';
 import { useVideoStore } from '../../../store/videoStore';
-import { settingsForTrack, useBlurStore } from '../../../store/blurStore';
+import { useBlurStore } from '../../../store/blurStore';
 import { useProcessingStore } from '../../../store/processingStore';
-import { Loader2, ImageOff, Eye, EyeOff, Move, AlertTriangle } from 'lucide-react';
+import { useWorkspaceMode } from '../../../store/workspace';
 import { useVideoFrame } from '../hooks/useVideoFrame';
-import { calculateTextRect, PLACEHOLDER_TEXT } from '../../../shared/lib/textGeometry';
-import { cn, countTracks, subtitleAt, trackColor, trackOf } from '../../../shared/lib';
+import type { Player } from '../hooks/usePlayer';
+import { CueOverlay } from './CueOverlay';
+import { ZoneOverlay } from './ZoneOverlay';
+import { cn, trackColor } from '../../../shared/lib';
+import { Button } from '../../../shared/ui';
 import { useTranslation } from '../../../i18n';
 import { useTrackLabel } from '../../../hooks/useTrackLabel';
 import type { Roi, VideoMetadata } from '../../../types';
 
-type Rect = { x: number; y: number; w: number; h: number };
-
-
-function toCss(rect: Rect, metadata: VideoMetadata): React.CSSProperties {
-  return {
-    left: `${(rect.x / metadata.width) * 100}%`,
-    top: `${(rect.y / metadata.height) * 100}%`,
-    width: `${(rect.w / metadata.width) * 100}%`,
-    height: `${(rect.h / metadata.height) * 100}%`,
-  };
-}
+/** A drawn box smaller than this (video pixels) is a stray click, not a region. */
+const MIN_REGION_PX = 8;
+const isStray = (roi: Roi) => roi[2] < MIN_REGION_PX || roi[3] < MIN_REGION_PX;
 
 /** Stored ROI (video pixels) → ReactCrop selection in percent. */
 function roiToCrop(roi: Roi | undefined, metadata: VideoMetadata | null): Crop | undefined {
@@ -38,239 +32,199 @@ function roiToCrop(roi: Roi | undefined, metadata: VideoMetadata | null): Crop |
   };
 }
 
-export const VideoCanvas = () => {
+export const VideoCanvas = ({ player }: { player: Player }) => {
+  const { videoRef, src, isPlaying, heldFrame, onPlaying, onPause } = player;
   const { t } = useTranslation();
   const label = useTrackLabel();
-  const file = useVideoStore((s) => s.file);
   const metadata = useVideoStore((s) => s.metadata);
   const currentFrameIndex = useVideoStore((s) => s.currentFrameIndex);
   const rois = useVideoStore((s) => s.rois);
   const activeTrack = useVideoStore((s) => s.activeTrack);
   const setRoi = useVideoStore((s) => s.setRoi);
   const setActiveTrack = useVideoStore((s) => s.setActiveTrack);
-  const isBlurMode = useBlurStore((s) => s.isBlurMode);
-  const blurState = useBlurStore(
-    useShallow((s) => ({ trackSettings: s.trackSettings, defaultBlurSettings: s.defaultBlurSettings })),
-  );
-  const setTrackSettings = useBlurStore((s) => s.setTrackSettings);
-  const subtitles = useProcessingStore((s) => s.subtitles);
+  const isProcessing = useProcessingStore((s) => s.isProcessing);
   const blurPreviewUrl = useBlurStore((s) => s.blurPreviewUrl);
+  const mode = useWorkspaceMode();
 
-  const [crop, setCrop] = useState<Crop | undefined>(() => roiToCrop(rois[activeTrack], metadata));
-  const [showGuides, setShowGuides] = useState(true);
-  const [dragTrack, setDragTrack] = useState<number | null>(null);
-  // Pointer position and the zone's settings when the drag started.
-  const dragStart = useRef({ clientX: 0, clientY: 0, y: 0, xOffset: 0 });
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [showCues, setShowCues] = useState(true);
+  const [showZones, setShowZones] = useState(true);
 
-  const imgRef = useRef<HTMLImageElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Show the stored box of the active region whenever the region or file changes.
-  const [cropSource, setCropSource] = useState({ file, activeTrack });
-  if (cropSource.file !== file || cropSource.activeTrack !== activeTrack) {
-    setCropSource({ file, activeTrack });
-    setCrop(file !== cropSource.file ? undefined : roiToCrop(rois[activeTrack], metadata));
+  // The box being drawn; the stored region replaces it whenever that changes.
+  const roi: Roi | undefined = rois[activeTrack];
+  const [crop, setCrop] = useState<Crop | undefined>(() => roiToCrop(roi, metadata));
+  const [cropSource, setCropSource] = useState({ roi, metadata });
+  if (cropSource.roi !== roi || cropSource.metadata !== metadata) {
+    setCropSource({ roi, metadata });
+    setCrop(roiToCrop(roi, metadata));
   }
 
-  const aspectRatio = useMemo(() => {
-    if (!metadata) return 16 / 9;
-    return metadata.width / metadata.height;
-  }, [metadata]);
+  const { imgSrc, readyFrame, isLoading, error } = useVideoFrame(metadata, currentFrameIndex, !isPlaying);
 
-  const { imgSrc, isLoading, error } = useVideoFrame(metadata, currentFrameIndex);
+  if (!metadata) return null;
 
-  const onCropComplete = (pixelCrop: PixelCrop) => {
-    if (!imgRef.current || !metadata) return;
-    const image = imgRef.current;
-    const scaleX = image.naturalWidth / image.width;
-    const scaleY = image.naturalHeight / image.height;
-    setRoi([
-      Math.round(pixelCrop.x * scaleX),
-      Math.round(pixelCrop.y * scaleY),
-      Math.round(pixelCrop.width * scaleX),
-      Math.round(pixelCrop.height * scaleY),
-    ]);
+  // After a pause the player covers the frame until its still image arrives.
+  const videoVisible = isPlaying
+    || (heldFrame === currentFrameIndex && readyFrame !== currentFrameIndex);
+
+  const onCropComplete = (_pixels: unknown, percent: PercentCrop) => {
+    const next: Roi = [
+      Math.round((percent.x / 100) * metadata.width),
+      Math.round((percent.y / 100) * metadata.height),
+      Math.round((percent.width / 100) * metadata.width),
+      Math.round((percent.height / 100) * metadata.height),
+    ];
+    // ReactCrop also calls this on press, when a new box is still empty.
+    if (!isStray(next)) setRoi(next);
   };
 
-  const trackCount = countTracks(rois.length, subtitles);
+  // A stray click ends with a tiny box: bring the stored region back.
+  const onDragEnd = () => {
+    const { width = 0, height = 0 } = crop ?? {};
+    if (isStray([0, 0, (width / 100) * metadata.width, (height / 100) * metadata.height])) setCrop(roiToCrop(roi, metadata));
+  };
 
-  // Every track's zone is always shown, since the render removes all of
-  // them: the cue on screen, or a placeholder of typical size.
-  const guides = useMemo(() => {
-    if (!isBlurMode || !metadata) return [];
-    const time = currentFrameIndex / metadata.fps;
-    const result: { track: number; rect: Rect; y: number; xOffset: number; idle: boolean }[] = [];
-    for (let track = 0; track < trackCount; track++) {
-      const cue = subtitleAt(subtitles.filter((s) => trackOf(s) === track), time);
-      const settings = settingsForTrack(blurState, track);
-      const rect = calculateTextRect(cue?.text ?? PLACEHOLDER_TEXT, metadata.width, metadata.height, settings);
-      result.push({ track, rect, y: settings.y, xOffset: settings.x_offset ?? 0, idle: !cue });
-    }
-    return result;
-  }, [isBlurMode, metadata, currentFrameIndex, trackCount, subtitles, blurState]);
+  const hasRegion = !!roi && roi[2] > 0 && roi[3] > 0;
+  const manyRegions = rois.length > 1;
+  const aspect = metadata.width / metadata.height;
+  const isBlur = mode === 'blur';
+  const stillSrc = isBlur && !showOriginal ? blurPreviewUrl ?? imgSrc : imgSrc;
 
-  const handleGuideMouseDown = useCallback((e: React.MouseEvent, track: number, y: number, xOffset: number) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setActiveTrack(track);
-    setDragTrack(track);
-    dragStart.current = { clientX: e.clientX, clientY: e.clientY, y, xOffset };
-  }, [setActiveTrack]);
+  const still = (
+    <img
+      src={stillSrc ?? undefined}
+      alt={t('editor.frameAlt')}
+      className={cn('w-full h-full block object-fill select-none', videoVisible && 'opacity-0')}
+      onDragStart={(e) => e.preventDefault()}
+    />
+  );
 
-  useEffect(() => {
-    if (dragTrack === null || !metadata) return;
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const start = dragStart.current;
-      let dx = (e.clientX - start.clientX) * (metadata.width / rect.width);
-      let dy = (e.clientY - start.clientY) * (metadata.height / rect.height);
-      // Shift keeps the move on the dominant axis.
-      if (e.shiftKey) {
-        if (Math.abs(dx) > Math.abs(dy)) dy = 0;
-        else dx = 0;
-      }
-      const half = Math.round(metadata.width / 2);
-      setTrackSettings(dragTrack, {
-        y: Math.max(0, Math.min(metadata.height, Math.round(start.y + dy))),
-        x_offset: Math.max(-half, Math.min(half, Math.round(start.xOffset + dx))),
-      });
-    };
-    const handleMouseUp = () => setDragTrack(null);
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    document.addEventListener('mouseleave', handleMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-      document.removeEventListener('mouseleave', handleMouseUp);
-    };
-  }, [dragTrack, metadata, setTrackSettings]);
-
-  if (!file && !metadata) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center text-txt-subtle">
-        <ImageOff size={48} className="mb-4 opacity-20" />
-        <p className="text-sm">{t('editor.uploadPrompt')}</p>
-      </div>
-    );
-  }
-
-  const otherRegions = metadata
-    ? rois
-        .map((roi, track) => ({ roi, track }))
-        .filter(({ roi, track }) => track !== activeTrack && roi[2] > 0 && roi[3] > 0)
-    : [];
-  const showRegionLabels = rois.length > 1;
+  const tag = (track: number) => (
+    <span className={cn('absolute bottom-full -left-0.5 px-2 py-0.5 rounded-t text-xs font-semibold text-brand-ink whitespace-nowrap pointer-events-none', trackColor(track).bg)}>
+      {manyRegions ? label(track) : t('editor.region')}
+    </span>
+  );
 
   return (
-    <div className="w-full h-full flex items-center justify-center p-4">
+    <div className="flex-1 min-h-0 grid place-items-center [container-type:size]">
       <div
-        ref={containerRef}
-        className="relative shadow-2xl shadow-black/50 border border-border-main rounded-xl overflow-hidden bg-black group/canvas select-none"
-        style={{ aspectRatio, maxHeight: '100%', maxWidth: '100%' }}
+        className="relative overflow-hidden rounded-lg bg-bg-deep select-none [container-type:inline-size]"
+        style={{
+          width: `min(100cqw, calc(100cqh * ${aspect}))`,
+          aspectRatio: aspect,
+          '--track': trackColor(activeTrack).css,
+        } as React.CSSProperties}
       >
-        {error && !isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 z-30 gap-3">
-            <AlertTriangle size={32} className="text-red-400" />
-            <p className="text-red-300 text-sm px-4 text-center">{error}</p>
-          </div>
-        )}
-        {isLoading && !error && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/20 z-20 backdrop-blur-[2px]">
-            <Loader2 className="animate-spin text-brand-500" size={32} />
-          </div>
-        )}
-        {imgSrc && !error && (
+        <video
+          ref={videoRef}
+          src={src}
+          preload="metadata"
+          playsInline
+          onPlaying={onPlaying}
+          onPause={onPause}
+          className={cn('absolute inset-0 w-full h-full object-fill', !videoVisible && 'opacity-0')}
+        />
+
+        {imgSrc && mode === 'ocr' && (
           <>
-            {isBlurMode && (
+            <ReactCrop
+              crop={crop}
+              disabled={isProcessing}
+              onChange={(_pixels, percent) => setCrop(percent)}
+              onComplete={onCropComplete}
+              onDragEnd={onDragEnd}
+              className="w-full h-full block"
+            >
+              {still}
+            </ReactCrop>
+            {rois.map((other, track) => track !== activeTrack && other[2] > 0 && other[3] > 0 && (
               <button
-                onClick={() => setShowGuides(!showGuides)}
-                title={t('editor.toggleGuides')}
-                className="absolute top-4 right-4 z-50 p-2 bg-black/60 hover:bg-black/90 text-white/80 hover:text-white rounded-full transition-all border border-white/10 shadow-lg backdrop-blur-sm"
+                key={track}
+                type="button"
+                onClick={() => setActiveTrack(track)}
+                aria-label={label(track)}
+                className={cn('absolute z-10 border-2 border-dashed', trackColor(track).border)}
+                style={{
+                  left: `${(other[0] / metadata.width) * 100}%`,
+                  top: `${(other[1] / metadata.height) * 100}%`,
+                  width: `${(other[2] / metadata.width) * 100}%`,
+                  height: `${(other[3] / metadata.height) * 100}%`,
+                }}
               >
-                {showGuides ? <Eye size={18} /> : <EyeOff size={18} />}
+                {tag(track)}
               </button>
+            ))}
+            {hasRegion && crop && (
+              <div className="absolute z-10 h-0" style={{ left: `${crop.x}%`, top: `${crop.y}%` }}>{tag(activeTrack)}</div>
             )}
-            {!isBlurMode && (
-              <>
-                <ReactCrop
-                  crop={crop}
-                  onChange={(_pixel, percent) => setCrop(percent)}
-                  onComplete={onCropComplete}
-                  className="w-full h-full block"
-                >
-                  <img
-                    ref={imgRef}
-                    src={imgSrc}
-                    alt={t('editor.frameAlt')}
-                    className="w-full h-full object-contain select-none block"
-                    onDragStart={(e) => e.preventDefault()}
-                  />
-                </ReactCrop>
-                {metadata && otherRegions.map(({ roi, track }) => (
-                  <button
-                    key={track}
-                    type="button"
-                    onClick={() => setActiveTrack(track)}
-                    className={cn('absolute z-10 border-2 border-dashed opacity-70 hover:opacity-100 transition-opacity', trackColor(track).border, trackColor(track).soft)}
-                    style={toCss({ x: roi[0], y: roi[1], w: roi[2], h: roi[3] }, metadata)}
-                    title={label(track)}
-                  >
-                    <span className={cn('absolute -top-px -left-px px-1.5 text-[11px] font-bold text-black', trackColor(track).bg)}>
-                      {track + 1}
-                    </span>
-                  </button>
-                ))}
-                {metadata && showRegionLabels && crop && (
-                  <span
-                    className={cn('absolute z-10 px-1.5 text-[11px] font-bold text-black pointer-events-none', trackColor(activeTrack).bg)}
-                    style={{ left: `${crop.x}%`, top: `${crop.y}%` }}
-                  >
-                    {activeTrack + 1}
-                  </span>
-                )}
-              </>
-            )}
-            {isBlurMode && metadata && (
-              <div className="relative w-full h-full">
-                <img
-                  src={blurPreviewUrl || imgSrc}
-                  alt={t('editor.frameAlt')}
-                  className="w-full h-full object-contain select-none block"
-                  onDragStart={(e) => e.preventDefault()}
-                />
-                {showGuides && guides.map(({ track, rect, y, xOffset, idle }) => (
-                  <div
-                    key={track}
-                    className={cn(
-                      'absolute z-40 border cursor-grab active:cursor-grabbing group/green',
-                      // Current track: green. Other tracks: their color. No cue on screen: dashed.
-                      track === activeTrack ? 'bg-green-500/10 border-green-500/90' : cn('bg-white/5', trackColor(track).border),
-                      idle && 'border-dashed opacity-70',
-                    )}
-                    style={toCss(rect, metadata)}
-                    onMouseDown={(e) => handleGuideMouseDown(e, track, y, xOffset)}
-                    title={t('editor.dragY')}
-                  >
-                    {trackCount > 1 && (
-                      <span className={cn('absolute -top-px -left-px px-1 text-[10px] font-bold text-black', trackColor(track).bg)}>
-                        {track + 1}
-                      </span>
-                    )}
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/green:opacity-100 transition-opacity">
-                      <Move size={16} className="text-green-400 drop-shadow-md" />
-                    </div>
-                  </div>
-                ))}
-                {dragTrack !== null && (
-                  <div className="absolute top-4 left-4 bg-black/80 text-white text-xs px-2 py-1 rounded border border-white/20 z-50 font-mono">
-                    X: {settingsForTrack(blurState, dragTrack).x_offset ?? 0} · Y: {settingsForTrack(blurState, dragTrack).y}
-                  </div>
-                )}
-              </div>
+            {!hasRegion && !crop?.width && !isProcessing && (
+              <p className="absolute z-20 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3.5 py-2 rounded-lg border border-border-strong bg-bg-main/85 text-[13px] text-center pointer-events-none">
+                {manyRegions ? t('editor.drawRegionFor', { name: label(activeTrack) }) : t('editor.drawRegion')}
+              </p>
             )}
           </>
+        )}
+
+        {imgSrc && mode !== 'ocr' && <div className="absolute inset-0">{still}</div>}
+
+        {mode === 'edit' && (
+          <>
+            {showCues && <CueOverlay metadata={metadata} />}
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Captions size={15} />}
+              title={t('editor.cuesHint')}
+              aria-pressed={showCues}
+              className={cn('absolute z-20 right-3 top-3 bg-bg-main/85', showCues && 'text-brand-500 border-brand-500')}
+              onClick={() => setShowCues(!showCues)}
+            >
+              {t('editor.cues')}
+            </Button>
+          </>
+        )}
+
+        {isBlur && (
+          <>
+            <ZoneOverlay
+              metadata={metadata}
+              showFrames={showZones}
+              isPlaying={isPlaying}
+              liveBlur={!showOriginal && (videoVisible || !blurPreviewUrl)}
+            />
+            <div className="absolute z-20 right-3 bottom-3 flex gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Frame size={15} />}
+                aria-pressed={showZones}
+                className={cn('bg-bg-main/85', showZones && 'text-brand-500 border-brand-500')}
+                onClick={() => setShowZones(!showZones)}
+              >
+                {t('editor.zones')}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Eye size={15} />}
+                aria-pressed={showOriginal}
+                className={cn('bg-bg-main/85', showOriginal && 'text-brand-500 border-brand-500')}
+                onClick={() => setShowOriginal(!showOriginal)}
+              >
+                {t('editor.original')}
+              </Button>
+            </div>
+          </>
+        )}
+
+        {error && !isLoading && !videoVisible && (
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/80">
+            <AlertTriangle size={32} className="text-danger" />
+            <p className="text-sm px-4 text-center">{error}</p>
+          </div>
+        )}
+        {isLoading && !error && !videoVisible && (
+          <Loader2 className="absolute z-20 top-3 left-3 animate-spin text-brand-500" size={22} />
         )}
       </div>
     </div>

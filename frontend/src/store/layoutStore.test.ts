@@ -1,23 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { PANEL_LIMITS, useLayoutStore } from './layoutStore';
+import { SIDE_LIMITS, useLayoutStore } from './layoutStore';
 import { setWorkspaceMode } from './workspace';
 import { useBlurStore } from './blurStore';
 import { useVideoStore } from './videoStore';
 
 describe('layoutStore', () => {
-  it('clamps panel widths to their limits', () => {
-    useLayoutStore.getState().setWidth('left', 10);
-    expect(useLayoutStore.getState().leftWidth).toBe(PANEL_LIMITS.left.min);
-    useLayoutStore.getState().setWidth('right', 5000);
-    expect(useLayoutStore.getState().rightWidth).toBe(PANEL_LIMITS.right.max);
+  it('clamps the panel width to its limits', () => {
+    useLayoutStore.getState().setSideWidth(10);
+    expect(useLayoutStore.getState().sideWidth).toBe(SIDE_LIMITS.min);
+    useLayoutStore.getState().setSideWidth(5000);
+    expect(useLayoutStore.getState().sideWidth).toBe(SIDE_LIMITS.max);
   });
 
   it('persists the layout for the next session', () => {
     useLayoutStore.getState().setTimelineHeight(240);
-    useLayoutStore.getState().toggleAlgoPreview();
     const saved = JSON.parse(localStorage.getItem('subvision_layout') ?? '{}');
     expect(saved.timelineHeight).toBe(240);
-    expect(saved.algoPreviewOpen).toBe(useLayoutStore.getState().algoPreviewOpen);
   });
 });
 

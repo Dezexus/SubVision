@@ -34,3 +34,23 @@ describe('blurStore per-track settings', () => {
     expect(settingsForTrack(store(), 1).sigma).toBe(70);
   });
 });
+
+describe('look and zones', () => {
+  it('share the look but keep a zone per track', () => {
+    const store = useBlurStore.getState();
+    store.reset();
+    store.setTrackSettings(0, { y: 100 });
+    store.setTrackSettings(1, { y: 200 });
+    store.setShared({ mode: 'blur', sigma: 42 });
+    const all = allTrackSettings(useBlurStore.getState(), 2);
+    expect(all.map((s) => [s.y, s.mode, s.sigma])).toEqual([[100, 'blur', 42], [200, 'blur', 42]]);
+  });
+
+  it('remember placed zones when an earlier track is removed', () => {
+    const store = useBlurStore.getState();
+    store.reset();
+    store.setPositioned(2, true);
+    store.removeTrack(0);
+    expect(useBlurStore.getState().positioned).toEqual([false, true]);
+  });
+});

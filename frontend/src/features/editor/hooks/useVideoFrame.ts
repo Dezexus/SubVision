@@ -22,7 +22,10 @@ async function loadFrame(metadata: VideoMetadata, frameIndex: number, signal: Ab
   return blob ? URL.createObjectURL(blob) : api.getFrameBlob(metadata.filename, frameIndex, signal);
 }
 
-export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex: number) => {
+/** Still image of a frame. `enabled` is off during playback, when the player shows the picture. */
+export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex: number, enabled = true) => {
+  /** Index of the frame that `imgSrc` shows. */
+  const [readyFrame, setReadyFrame] = useState<number | null>(null);
   const [imgSrc, setImgSrc] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +46,8 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
       return;
     }
 
+    if (!enabled) return;
+
     const cacheKey = `${metadata.filename}_${currentFrameIndex}`;
 
     if (frameCache.has(cacheKey)) {
@@ -50,6 +55,7 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
       frameCache.delete(cacheKey);
       frameCache.set(cacheKey, url);
       setImgSrc(url);
+      setReadyFrame(currentFrameIndex);
       setIsLoading(false);
       setError(null);
       return;
@@ -91,6 +97,7 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
           }
           frameCache.set(cacheKey, url);
           setImgSrc(url);
+          setReadyFrame(currentFrameIndex);
           setError(null);
         } else if (url) {
           URL.revokeObjectURL(url);
@@ -119,7 +126,7 @@ export const useVideoFrame = (metadata: VideoMetadata | null, currentFrameIndex:
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, [currentFrameIndex, metadata, addToast]);
+  }, [currentFrameIndex, metadata, enabled, addToast]);
 
-  return { imgSrc, isLoading, error };
+  return { imgSrc, readyFrame, isLoading, error };
 };

@@ -1,7 +1,7 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useProcessingStore } from '../../../store/processingStore';
 import { useVideoStore } from '../../../store/videoStore';
-import type { ProcessedSubtitle } from '../utils/timelineUtils';
+import { dragTime, type ProcessedSubtitle } from '../utils/timelineUtils';
 
 interface DraggedEdge {
   id: number;
@@ -13,7 +13,6 @@ export const useSubtitleDrag = (
   isSnappingEnabled: boolean = true
 ) => {
   const [draggedEdge, setDraggedEdge] = useState<DraggedEdge | null>(null);
-  const isDraggingRef = useRef(false);
 
   useEffect(() => {
     if (!draggedEdge) return;
@@ -28,35 +27,15 @@ export const useSubtitleDrag = (
       const clickX = e.clientX - rect.left + scrollContainerRef.current.scrollLeft;
       const percent = clickX / containerWidth;
       const duration = metadata.total_frames / metadata.fps;
-      let newTime = Math.max(0, Math.min(duration, percent * duration));
+      const pointerTime = Math.max(0, Math.min(duration, percent * duration));
 
       const store = useProcessingStore.getState();
       const subtitles = store.subtitles;
 
-      if (isSnappingEnabled) {
-        const snapThreshold = 4 / metadata.fps;
-        const playheadTime = currentFrameIndex / metadata.fps;
-        let snapTarget = newTime;
-        let minDiff = snapThreshold;
-
-        if (Math.abs(newTime - playheadTime) < minDiff) {
-          snapTarget = playheadTime;
-          minDiff = Math.abs(newTime - playheadTime);
-        }
-
-        subtitles.forEach((s) => {
-          if (s.id === draggedEdge.id) return;
-          if (Math.abs(newTime - s.start) < minDiff) {
-            snapTarget = s.start;
-            minDiff = Math.abs(newTime - s.start);
-          }
-          if (Math.abs(newTime - s.end) < minDiff) {
-            snapTarget = s.end;
-            minDiff = Math.abs(newTime - s.end);
-          }
-        });
-        newTime = snapTarget;
-      }
+      const targets = isSnappingEnabled
+        ? [currentFrameIndex / metadata.fps, ...subtitles.filter((s) => s.id !== draggedEdge.id).flatMap((s) => [s.start, s.end])]
+        : [];
+      const newTime = dragTime(pointerTime, metadata.fps, containerWidth / duration, targets);
 
       const sub = subtitles.find((s) => s.id === draggedEdge.id);
       if (sub) {
@@ -72,9 +51,6 @@ export const useSubtitleDrag = (
     const handleMouseUp = () => {
       useProcessingStore.getState().endEdit();
       setDraggedEdge(null);
-      setTimeout(() => {
-        isDraggingRef.current = false;
-      }, 50);
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -89,8 +65,7 @@ export const useSubtitleDrag = (
     e.stopPropagation();
     useProcessingStore.getState().beginEdit();
     setDraggedEdge({ id: sub.id, edge });
-    isDraggingRef.current = true;
   };
 
-  return { isDraggingRef, draggedEdge, handleEdgeMouseDown };
+  return { draggedEdge, handleEdgeMouseDown };
 };

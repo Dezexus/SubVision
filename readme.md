@@ -56,11 +56,10 @@ npm run dev
 ## Usage
 
 1. Upload a video, or open one from the folder set as `MEDIA_DIR` in `.env`.
-2. Draw a bounding box around the subtitle area.
-3. Configure OCR language, preset, and confidence threshold → **Start Processing**.
-4. Edit or merge detected subtitles in the right panel.
-5. Switch to **Blur Mode**, adjust bounding box, padding, sigma, feather → **Start Render**.
-6. Download the rendered video.
+2. **Recognition**: draw a box around the subtitles, pick their language → **Recognize subtitles**. For text elsewhere in the frame, add a track above the timeline and draw its box.
+3. **Editing**: go through the cues marked "Worth checking", fix text and timing, export SRT if you need it.
+4. **Removal from video**: drag or resize the zone on the frame, choose blur or background restoration → **Save video without subtitles**.
+5. Download the video.
 
 ## Backend Docs
 

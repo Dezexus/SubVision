@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { estimateTextWidth, calculateTextRect } from './textGeometry';
+import { estimateTextWidth, calculateTextRect, settingsFromRect } from './textGeometry';
 
 describe('estimateTextWidth', () => {
   it('returns 0 for empty text', () => {
@@ -75,5 +75,17 @@ describe('calculateTextRect', () => {
     const single = calculateTextRect('Line', 1920, 1080, settings);
     const multi = calculateTextRect('Line\nLine', 1920, 1080, settings);
     expect(multi.h).toBeGreaterThan(single.h);
+  });
+});
+
+describe('settingsFromRect', () => {
+  it.each(['left', 'center', 'right'] as const)('puts the zone at the given box (%s)', (align) => {
+    const rect = { x: 301, y: 610, w: 433, h: 87 };
+    for (const text of ['Hello world', 'Two lines\nof text']) {
+      const settings = { font_size: 30, align };
+      const next = settingsFromRect(text, 1280, rect, settings);
+      const result = calculateTextRect(text, 1280, 720, { ...settings, ...next });
+      for (const key of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(result[key] - rect[key])).toBeLessThanOrEqual(1);
+    }
   });
 });

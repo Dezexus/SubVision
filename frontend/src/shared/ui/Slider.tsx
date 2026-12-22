@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { cn } from '../lib';
 
 interface SliderProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange'> {
@@ -16,6 +16,7 @@ export const Slider = ({ label, valueDisplay, suffix, className, onChange, ...pr
   const min = Number(rawMin) || 0;
   const max = Number(rawMax) || 100;
 
+  const id = useId();
   const [localValue, setLocalValue] = useState<number>(Number(value) || 0);
   const [prevValue, setPrevValue] = useState(value);
 
@@ -51,36 +52,38 @@ export const Slider = ({ label, valueDisplay, suffix, className, onChange, ...pr
   };
 
   return (
-    <div className={cn("w-full space-y-1.5 font-sans group/slider", className)}>
+    <div className={cn("w-full space-y-2 group/slider", className)}>
       <div className="flex justify-between items-center">
         {label ? (
-          <label className="text-[11px] font-medium text-txt-muted select-none">
+          <label htmlFor={id} className="text-sm font-semibold select-none">
             {label}
           </label>
         ) : <span />}
 
         {isEditable ? (
-            <div className="flex items-center text-[11px] font-mono">
+            <div className="flex items-center text-[13px] font-mono text-txt-muted">
               <input
                   type="number"
+                  aria-label={label}
+                  disabled={props.disabled}
                   value={localValue}
                   onChange={handleInputChange}
                   onBlur={handleInputCommit}
                   onKeyDown={handleKeyDown}
-                  className="w-10 bg-transparent text-txt-main text-right focus:text-brand-500 focus:bg-bg-hover rounded px-1 transition-colors outline-none appearance-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  className="w-14 bg-transparent text-right focus:text-txt-main focus:bg-bg-hover rounded px-1 transition-colors outline-none appearance-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   min={min}
                   max={max}
                   step={step}
               />
               {suffix && (
-                  <span className="text-txt-subtle ml-0.5 select-none">
+                  <span className="ml-0.5 select-none">
                       {suffix}
                   </span>
               )}
             </div>
         ) : (
             valueDisplay && (
-                <div className="text-[11px] font-mono text-txt-main pr-1">
+                <div className="text-[13px] font-mono text-txt-muted">
                     {valueDisplay}
                 </div>
             )
@@ -89,8 +92,9 @@ export const Slider = ({ label, valueDisplay, suffix, className, onChange, ...pr
 
       <div className="relative h-4 flex items-center group/track cursor-pointer">
         <input
+          id={id}
           type="range"
-          className="w-full absolute z-20 opacity-0 cursor-pointer h-full m-0"
+          className="peer w-full absolute z-20 opacity-0 cursor-pointer h-full m-0 disabled:cursor-not-allowed"
           value={localValue}
           onChange={handleRangeChange}
           min={min}
@@ -100,7 +104,7 @@ export const Slider = ({ label, valueDisplay, suffix, className, onChange, ...pr
           {...restProps}
         />
 
-        <div className="w-full h-1 bg-border-main rounded-full overflow-hidden relative z-10 pointer-events-none transition-colors group-hover/track:bg-border-strong">
+        <div className="w-full h-1.5 bg-border-strong rounded-full overflow-hidden relative z-10 pointer-events-none peer-disabled:opacity-45 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-brand-400">
           <div
             className="h-full bg-brand-500 transition-all duration-75 ease-out"
             style={{ width: `${percentage}%` }}
@@ -108,8 +112,8 @@ export const Slider = ({ label, valueDisplay, suffix, className, onChange, ...pr
         </div>
 
         <div
-          className="absolute h-2.5 w-2.5 bg-white rounded-full shadow-sm z-10 pointer-events-none transition-transform duration-75 ease-out group-hover/slider:scale-125"
-          style={{ left: `calc(${percentage}% - 5px)` }}
+          className="absolute h-4 w-4 bg-brand-500 rounded-full z-10 pointer-events-none"
+          style={{ left: `calc(${percentage}% - ${(percentage / 100) * 16}px)` }}
         />
       </div>
     </div>
