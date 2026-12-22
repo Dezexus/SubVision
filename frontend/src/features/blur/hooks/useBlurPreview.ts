@@ -133,8 +133,6 @@ export const useBlurPreview = (
           url = await api.getBlurPreview({
             filename: metadata.filename,
             frame_index: currentFrameIndex,
-            blur_settings: fallback,
-            subtitle_texts: cues.map((c) => c.text),
             cues: cues.map((c) => ({ text: c.text, blur_settings: c.settings })),
           }, abortController.signal);
         }

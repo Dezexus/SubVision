@@ -32,11 +32,8 @@ export const processApi = {
   getBlurPreview: async (config: {
     filename: string;
     frame_index: number;
-    blur_settings: BlurSettings;
-    subtitle_text?: string;
-    subtitle_texts?: string[];
-    /** Active cues, each with its own track settings. */
-    cues?: { text: string; blur_settings: BlurSettings }[];
+    /** Cues on screen, each with its own track settings. */
+    cues: { text: string; blur_settings: BlurSettings }[];
   }, signal?: AbortSignal) => {
     const response = await axios.post(`${API_URL}/process/preview_blur`, config, {
       responseType: 'blob',
@@ -82,11 +79,6 @@ export const processApi = {
       client_id: clientId,
       job_id: jobId,
     });
-    return response.data;
-  },
-
-  cancelSessionJob: async (jobId: string, clientId: string): Promise<{ status: string }> => {
-    const response = await axios.post(`${API_URL}/session/jobs/${jobId}/cancel`, { client_id: clientId });
     return response.data;
   },
 };

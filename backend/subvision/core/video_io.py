@@ -4,19 +4,11 @@ import os
 import av
 import cv2
 import numpy as np
-from typing import Iterator, Optional, Tuple, Dict, Any, NamedTuple
+from typing import Iterator, Optional, Tuple, Dict, Any
 
 from subvision.core.timeline import get_timeline
 
 logger = logging.getLogger(__name__)
-
-
-class VideoInfo(NamedTuple):
-    """Preliminary video metadata struct."""
-
-    frame: Optional[np.ndarray]
-    total_frames: int
-    corrected_width: int
 
 
 def get_video_dar(video_path: str) -> Optional[float]:
@@ -122,30 +114,6 @@ def iter_frames(video_path: str, step: int = 1, fps: float = 25.0) -> Iterator[T
                 timestamp = frame_idx / fps
                 yield frame_idx, timestamp, img
             frame_idx += 1
-
-
-def get_video_info(video_path: str) -> VideoInfo:
-    """Get preliminary video metadata and the first frame."""
-    if not video_path:
-        return VideoInfo(None, 1, 0)
-    dar = get_video_dar(video_path)
-    result = extract_frame_cv2(video_path, 0, dar=dar)
-    if result is None:
-        return VideoInfo(None, 1, 0)
-    frame, corrected_width = result
-    meta = get_video_metadata(video_path)
-    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if frame is not None else None
-    return VideoInfo(frame_rgb, meta["total_frames"], corrected_width)
-
-
-def get_frame_image(video_path: str, frame_index: int) -> np.ndarray | None:
-    """Retrieve a single frame as an RGB numpy array."""
-    dar = get_video_dar(video_path)
-    result = extract_frame_cv2(video_path, frame_index, dar=dar)
-    if result is None:
-        return None
-    frame, _ = result
-    return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
 
 def generate_video_preview(video_path: str, frame_index: int, roi_override: list[int] | None) -> np.ndarray | None:

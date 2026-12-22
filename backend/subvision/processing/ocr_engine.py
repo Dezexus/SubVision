@@ -90,69 +90,15 @@ class PaddleWrapper:
 
     @staticmethod
     def parse_results(result_list: Any, conf_thresh: float) -> tuple[str, float]:
-        if not result_list:
+        """Text and lowest confidence of a ``predict_batch`` result. Paddle already returns the lines in reading order."""
+        if not result_list or not result_list[0]:
             return "", 0.0
-
-        res_obj = result_list[0]
-        if not res_obj:
+        result = result_list[0]
+        found = [(str(text).strip(), float(score)) for text, score in zip(result["rec_texts"], result["rec_scores"], strict=True)]
+        kept = [(text, score) for text, score in found if text and score >= conf_thresh]
+        if not kept:
             return "", 0.0
-
-        if isinstance(res_obj, list):
-            valid_items = []
-            for line in res_obj:
-                if not line or len(line) < 2:
-                    continue
-                box = line[0]
-                text_tuple = line[1]
-                if isinstance(text_tuple, (tuple, list)) and len(text_tuple) >= 2:
-                    text_str = str(text_tuple[0]).strip()
-                    score_val = float(text_tuple[1])
-                    if score_val >= conf_thresh and text_str:
-                        valid_items.append((box, text_str, score_val))
-            if not valid_items:
-                return "", 0.0
-            try:
-                valid_items.sort(key=lambda x: (x[0][0][1] + x[0][2][1]) / 2.0 if len(x[0]) >= 3 and len(x[0][0]) >= 2 and len(x[0][2]) >= 2 else 0)
-            except (IndexError, TypeError):
-                pass
-            final_texts = [item[1] for item in valid_items]
-            final_scores = [item[2] for item in valid_items]
-            return " ".join(final_texts), min(final_scores)
-
-        data: Any = res_obj.get("res", res_obj) if isinstance(res_obj, dict) else getattr(res_obj, "res", res_obj)
-        if not data:
-            return "", 0.0
-
-        texts = data.get("rec_texts", []) if isinstance(data, dict) else getattr(data, "rec_texts", [])
-        scores = data.get("rec_scores", []) if isinstance(data, dict) else getattr(data, "rec_scores", [])
-        boxes = data.get("rec_boxes", []) if isinstance(data, dict) else getattr(data, "rec_boxes", [])
-
-        if not texts:
-            return "", 0.0
-
-        texts_list = texts.tolist() if isinstance(texts, np.ndarray) else texts
-        scores_list = scores.tolist() if isinstance(scores, np.ndarray) else scores
-        boxes_list = boxes.tolist() if isinstance(boxes, np.ndarray) else boxes
-
-        valid_items_dict: list[tuple[Any, str, float]] = []
-        for i, raw_text in enumerate(texts_list):
-            text = str(raw_text).strip()
-            score = float(scores_list[i]) if i < len(scores_list) else 0.0
-            if score >= conf_thresh and text:
-                box = boxes_list[i] if i < len(boxes_list) else []
-                valid_items_dict.append((box, text, score))
-
-        if not valid_items_dict:
-            return "", 0.0
-
-        try:
-            valid_items_dict.sort(key=lambda x: (x[0][0][1] + x[0][2][1]) / 2.0 if len(x[0]) >= 3 and len(x[0][0]) >= 2 and len(x[0][2]) >= 2 else 0)
-        except (IndexError, TypeError):
-            pass
-
-        final_texts = [item[1] for item in valid_items_dict]
-        final_scores = [item[2] for item in valid_items_dict]
-        return " ".join(final_texts), min(final_scores)
+        return " ".join(text for text, _ in kept), min(score for _, score in kept)
 
 
 _engine_lock = threading.Lock()

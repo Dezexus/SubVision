@@ -17,8 +17,6 @@ class Settings(BaseSettings):
     max_upload_size: int = MAX_UPLOAD_SIZE
     # Days since last use before uploads and renders are deleted; 0 keeps them forever.
     file_retention_days: float = 7
-    frame_cache_size: int = 50
-    blur_cache_size: int = 30
 
     paddle_gpu_memory_fraction: float = 0.35
 
@@ -26,7 +24,6 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
-        env_nested_delimiter="__",
     )
 
 

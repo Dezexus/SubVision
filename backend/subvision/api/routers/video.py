@@ -3,12 +3,12 @@ import uuid
 import logging
 import cv2
 import asyncio
-from typing import List, Dict, Any
+from typing import Dict, Any
 from fastapi import APIRouter, HTTPException, status, Form, UploadFile, File, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse, FileResponse
 from io import BytesIO
 from pydantic import BaseModel, ValidationError
-from subvision.core.video_io import get_video_info, get_frame_image, generate_video_preview, get_video_dar, get_video_metadata
+from subvision.core.video_io import extract_frame_cv2, generate_video_preview, get_video_dar, get_video_metadata
 from subvision.api.schemas import LibraryListing, LibraryOpenRequest, PreviewConfig, VideoMetadata
 from subvision.api.dependencies import get_video_path
 from subvision.api.websockets.manager import connection_manager
@@ -25,24 +25,15 @@ router = APIRouter()
 
 class UploadInitRequest(BaseModel):
     filename: str
-    content_type: str
-    total_chunks: int
 
 
 class UploadCompleteRequest(BaseModel):
     filename: str
-    upload_id: str
-    total_chunks: int
 
 
 @router.get("/config")
 async def get_upload_config() -> Dict[str, Any]:
     return {"chunk_size": settings.upload_chunk_size, "max_size": settings.max_upload_size, "allowed_extensions": list(ALLOWED_VIDEO_EXTENSIONS)}
-
-
-@router.get("/allowed-extensions")
-async def get_allowed_extensions() -> List[str]:
-    return list(ALLOWED_VIDEO_EXTENSIONS)
 
 
 @router.post("/upload/init")
@@ -53,7 +44,7 @@ async def init_upload(req: UploadInitRequest, request: Request) -> Dict[str, Any
     safe_filename = f"{uuid.uuid4().hex}{ext}"
     await request.app.state.redis.setex(f"session:{safe_filename}", 86400, req.filename)
     upload_id = safe_filename
-    return {"upload_id": upload_id, "urls": [], "storage_filename": safe_filename}
+    return {"upload_id": upload_id, "storage_filename": safe_filename}
 
 
 @router.post("/upload/chunk")
@@ -92,23 +83,24 @@ async def complete_upload(req: UploadCompleteRequest, request: Request) -> Video
 async def _describe_video(safe_filename: str, original_name: str) -> VideoMetadata:
     """Metadata of a stored video for the UI; 400 if it cannot be decoded."""
     video_path = get_video_path(safe_filename)
-    info = await asyncio.to_thread(get_video_info, video_path)
+    first_frame = await asyncio.to_thread(extract_frame_cv2, video_path, 0)
 
-    if info.frame is None:
+    if first_frame is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid video format, corrupted file, or unsupported codec.")
 
     meta = await asyncio.to_thread(get_video_metadata, video_path)
     dar = await asyncio.to_thread(get_video_dar, video_path)
 
-    height = info.frame.shape[0]
+    frame, width = first_frame
+    height = frame.shape[0]
     if dar is None:
-        dar = info.corrected_width / height
+        dar = width / height
 
     fps = meta.get("fps", 25.0)
     duration = meta["total_frames"] / fps if fps > 0 else 0
 
     return VideoMetadata(
-        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=info.corrected_width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar, bit_depth=meta["bit_depth"]
+        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar, bit_depth=meta["bit_depth"]
     )
 
 
@@ -172,7 +164,6 @@ async def download_file(filename: str):
         path=file_path,
         filename=safe_filename,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )
 
 
@@ -180,22 +171,10 @@ async def download_file(filename: str):
 async def get_frame(filename: str, frame_index: int):
     safe_filename = validate_filename(filename)
     video_path = get_video_path(safe_filename)
-    image = await asyncio.to_thread(get_frame_image, video_path, frame_index)
-    if image is None:
+    found = await asyncio.to_thread(extract_frame_cv2, video_path, frame_index)
+    if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Frame not found")
-    image_bgr = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
-    _, encoded_img = cv2.imencode(".jpg", image_bgr)
-    return StreamingResponse(BytesIO(encoded_img.tobytes()), media_type="image/jpeg")
-
-
-@router.post("/preview")
-async def get_preview(config: PreviewConfig):
-    """Legacy HTTP preview endpoint."""
-    video_path = get_video_path(config.filename)
-    preview_image = await asyncio.to_thread(generate_video_preview, video_path=video_path, frame_index=config.frame_index, roi_override=config.roi)
-    if preview_image is None:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Processing failed")
-    _, encoded_img = cv2.imencode(".jpg", preview_image)
+    _, encoded_img = cv2.imencode(".jpg", found[0])
     return StreamingResponse(BytesIO(encoded_img.tobytes()), media_type="image/jpeg")
 
 

@@ -16,16 +16,11 @@ from subvision.rendering.geometry import calculate_text_roi, compute_feather_inn
 def generate_blur_preview(
     video_path: str,
     frame_index: int,
-    settings: Dict[str, Any],
-    text: str = "",
-    subtitle_texts: Optional[List[str]] = None,
-    cues: Optional[List[Tuple[str, Dict[str, Any]]]] = None,
+    cues: List[Tuple[str, Dict[str, Any]]],
 ) -> Optional[np.ndarray]:
-    """Single-frame preview matching render behaviour for active cues.
+    """Single-frame preview matching render behaviour.
 
-    ``cues`` pairs each active text with its track's settings. Otherwise, when
-    subtitle_texts is provided, each non-empty text is an active cue using
-    ``settings``. Empty list / no real text → no effects (no dummy ROI).
+    ``cues`` pairs each text on screen with its track's settings. Without any, the frame is unchanged.
     """
     cached = extract_frame_cv2(video_path, frame_index)
     if cached is None:
@@ -34,17 +29,9 @@ def generate_blur_preview(
     frame = frame_bgr.copy()
     height, width = frame.shape[:2]
 
-    if cues is not None:
-        active = [(t.strip(), s) for t, s in cues if t and t.strip()]
-    elif subtitle_texts is not None:
-        active = [(t.strip(), settings) for t in subtitle_texts if t and t.strip()]
-    elif text and text.strip() and text.strip() != "Preview Mode":
-        active = [(text.strip(), settings)]
-    else:
-        active = []
-
-    for cue_text, cue_settings in active:
-        frame = _apply_cue(frame, cue_text, cue_settings, width, height)
+    for text, settings in cues:
+        if text.strip():
+            frame = _apply_cue(frame, text.strip(), settings, width, height)
     return frame
 
 
