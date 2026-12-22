@@ -176,11 +176,7 @@ class SubtitleAggregator:
             prev = merged[-1]
 
             time_gap = curr["start"] - prev["end"]
-            text_match = (
-                is_similar(prev["text"], curr["text"], 0.75)
-                or curr["text"] in prev["text"]
-                or prev["text"] in curr["text"]
-            )
+            text_match = is_similar(prev["text"], curr["text"], 0.75) or curr["text"] in prev["text"] or prev["text"] in curr["text"]
 
             if time_gap <= 0.5 and text_match:
                 prev["end"] = curr["end"]

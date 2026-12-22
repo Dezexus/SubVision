@@ -4,7 +4,7 @@ import logging
 import time
 import shutil
 from pathlib import Path
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -70,10 +70,8 @@ async def lifespan(app: FastAPI):
     cleanup_task = asyncio.create_task(cleanup_loop(app.state.redis))
     yield
     cleanup_task.cancel()
-    try:
+    with suppress(asyncio.CancelledError):
         await cleanup_task
-    except asyncio.CancelledError:
-        pass
     await app.state.redis.aclose()
 
 
@@ -164,7 +162,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str) -> None:
                     await websocket.send_json({"type": "pong"})
             except ValidationError:
                 logger.debug("Invalid WS message from %s", client_id)
-    except (WebSocketDisconnect, asyncio.TimeoutError):
+    except (TimeoutError, WebSocketDisconnect):
         logger.debug("WebSocket disconnected or timed out for %s", client_id)
     except Exception as e:
         logger.warning("WebSocket error for %s: %s", client_id, e)

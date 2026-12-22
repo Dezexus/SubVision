@@ -14,7 +14,7 @@ def export_stem(original_filename: str | None, storage_filename: str) -> str:
     base = os.path.splitext(os.path.basename(candidate))[0]
     cleaned = _EXPORT_SAFE.sub("_", base)
     cleaned = re.sub(r"_+", "_", cleaned).strip(" ._")
-    return (cleaned[:200] if cleaned else "export")
+    return cleaned[:200] if cleaned else "export"
 
 
 def export_with_suffix(stem: str, suffix: str) -> str:

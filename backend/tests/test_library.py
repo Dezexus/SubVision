@@ -1,5 +1,6 @@
 import os
 import time
+from pathlib import Path
 
 import av
 import numpy as np
@@ -71,7 +72,7 @@ async def test_open_copies_and_keeps_the_original(client, library, upload_dir):
     meta = response.json()
     assert meta["original_filename"] == "Серия 1.mp4" and meta["total_frames"] == 5
     stored = os.path.join(upload_dir, meta["filename"])
-    assert open(stored, "rb").read() == source.read_bytes()
+    assert Path(stored).read_bytes() == source.read_bytes()
     # An old original must not make the copy expire at the next cleanup.
     assert os.path.getmtime(stored) > time.time() - 60
 

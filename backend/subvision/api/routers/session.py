@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 from fastapi import APIRouter, Request
@@ -38,10 +39,8 @@ async def get_session_status(client_id: str, request: Request):
 
         state_bytes = await redis_conn.get(f"job_status:{job_id}")
         if state_bytes:
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 last_state = json.loads(state_bytes)
-            except json.JSONDecodeError:
-                pass
         # While a job is active, never fall back to a previous job's finish.
     else:
         client_state = await redis_conn.get(f"client_last_state:{client_id}")

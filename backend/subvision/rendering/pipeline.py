@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 import time
-from typing import List, Tuple
 
 import numpy as np
 
@@ -29,7 +28,7 @@ def _process_frames_sync(
     local_video_path: str,
     total_frames: int,
     fps: float,
-    effects: List[Effect],
+    effects: list[Effect],
     writer: AsyncVideoWriter,
     timeline: Timeline,
     reporter: Reporter,
@@ -40,7 +39,7 @@ def _process_frames_sync(
     t0 = time.time()
     reporter.progress(0, total_frames, "...")
 
-    def apply_effects(item: Tuple[int, np.ndarray | DeepFrame]) -> Tuple[int, np.ndarray | DeepFrame]:
+    def apply_effects(item: tuple[int, np.ndarray | DeepFrame]) -> tuple[int, np.ndarray | DeepFrame]:
         f_idx, source = item
 
         def run(image: np.ndarray) -> np.ndarray:
@@ -125,7 +124,7 @@ async def render_blur_pipeline(
 
         # One effect per track: each region has its own position, size and mode.
         track_effects = task_config.build_track_effects()
-        effects: List[Effect] = [effect for effect, _ in track_effects]
+        effects: list[Effect] = [effect for effect, _ in track_effects]
         for effect, track_subtitles in track_effects:
             # In a thread: it decodes frames, and the event loop has to keep the worker's heartbeat going.
             await asyncio.to_thread(
@@ -164,7 +163,7 @@ async def render_blur_pipeline(
         finally:
             await asyncio.to_thread(writer.close)
 
-        logger.info(f"Frame writing completed ({frame_idx} frames)")
+        logger.info("Frame writing completed (%d frames)", frame_idx)
 
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("User cancelled after writing")
@@ -186,6 +185,6 @@ async def render_blur_pipeline(
         storage.publish(final_output_path, output_filename)
 
         total_elapsed = time.time() - overall_start
-        logger.info(f"Total render time: {total_elapsed:.2f} seconds")
+        logger.info("Total render time: %.2f seconds", total_elapsed)
 
         return output_filename

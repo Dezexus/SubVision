@@ -3,7 +3,7 @@ import uuid
 import logging
 import cv2
 import asyncio
-from typing import Dict, Any
+from typing import Any
 from fastapi import APIRouter, HTTPException, status, Form, UploadFile, File, Request
 from fastapi.responses import StreamingResponse, FileResponse
 from io import BytesIO
@@ -31,12 +31,12 @@ class UploadCompleteRequest(BaseModel):
 
 
 @router.get("/config")
-async def get_upload_config() -> Dict[str, Any]:
+async def get_upload_config() -> dict[str, Any]:
     return {"chunk_size": settings.upload_chunk_size, "max_size": settings.max_upload_size, "allowed_extensions": list(ALLOWED_VIDEO_EXTENSIONS)}
 
 
 @router.post("/upload/init")
-async def init_upload(req: UploadInitRequest, request: Request) -> Dict[str, Any]:
+async def init_upload(req: UploadInitRequest, request: Request) -> dict[str, Any]:
     ext = os.path.splitext(req.filename)[1].lower()
     if ext not in ALLOWED_VIDEO_EXTENSIONS:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=f"Extension not allowed. Supported: {', '.join(ALLOWED_VIDEO_EXTENSIONS)}")
@@ -47,7 +47,7 @@ async def init_upload(req: UploadInitRequest, request: Request) -> Dict[str, Any
 
 
 @router.post("/upload/chunk")
-async def upload_local_chunk(request: Request, upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> Dict[str, Any]:
+async def upload_local_chunk(request: Request, upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> dict[str, Any]:
     validate_filename(upload_id)
     if not await request.app.state.redis.exists(f"session:{upload_id}"):
         raise HTTPException(status_code=404, detail="Unknown or finished upload.")
@@ -98,7 +98,15 @@ async def _describe_video(safe_filename: str, original_name: str) -> VideoMetada
     duration = meta["total_frames"] / fps if fps > 0 else 0
 
     return VideoMetadata(
-        filename=safe_filename, original_filename=original_name, total_frames=meta["total_frames"], width=width, height=height, fps=fps, duration=duration, display_aspect_ratio=dar, bit_depth=meta["bit_depth"]
+        filename=safe_filename,
+        original_filename=original_name,
+        total_frames=meta["total_frames"],
+        width=width,
+        height=height,
+        fps=fps,
+        duration=duration,
+        display_aspect_ratio=dar,
+        bit_depth=meta["bit_depth"],
     )
 
 

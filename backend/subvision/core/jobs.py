@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any, Optional
+from typing import Any
 
 import redis.asyncio as aioredis
 from redis.asyncio.client import Pipeline
@@ -69,9 +69,7 @@ async def clear_active_job_if_match(
     """Remove active_job:{client} only when it still references job_id."""
     if not client_id or client_id == "unknown":
         return False
-    cleared = await redis_conn.eval(
-        _CLEAR_ACTIVE_IF_MATCH, 1, f"active_job:{client_id}", job_id
-    )
+    cleared = await redis_conn.eval(_CLEAR_ACTIVE_IF_MATCH, 1, f"active_job:{client_id}", job_id)
     return bool(cleared)
 
 
@@ -85,9 +83,7 @@ async def ack_client_last_state(
         return False
     # Match on JSON "job_id": "<id>" fragment to avoid deleting unrelated payloads.
     needle = f'"job_id": "{job_id}"'
-    cleared = await redis_conn.eval(
-        _ACK_LAST_STATE_IF_MATCH, 1, f"client_last_state:{client_id}", needle
-    )
+    cleared = await redis_conn.eval(_ACK_LAST_STATE_IF_MATCH, 1, f"client_last_state:{client_id}", needle)
     return bool(cleared)
 
 
@@ -96,7 +92,7 @@ async def set_active_job(
     client_id: str,
     job_id: str,
     filename: str,
-) -> Optional[str]:
+) -> str | None:
     """Register active job + meta. Returns previous active job_id if any."""
     key = f"active_job:{client_id}"
     previous = await redis_conn.get(key)
@@ -125,7 +121,7 @@ def extend_active_job(pipe: Pipeline, client_id: str, job_id: str) -> None:
     pipe.eval(_EXTEND_ACTIVE_IF_MATCH, 1, f"active_job:{client_id}", job_id, ACTIVE_JOB_TTL_SEC)
 
 
-async def get_job_meta(redis_conn: aioredis.Redis, job_id: str) -> Optional[dict[str, Any]]:
+async def get_job_meta(redis_conn: aioredis.Redis, job_id: str) -> dict[str, Any] | None:
     raw = await redis_conn.get(f"job_meta:{job_id}")
     if not raw:
         return None

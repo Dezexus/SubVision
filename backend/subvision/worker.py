@@ -4,7 +4,8 @@ import json
 import signal
 import time
 import os
-from typing import Any, Awaitable, Callable, Dict
+from typing import Any
+from collections.abc import Awaitable, Callable
 import redis.asyncio as aioredis
 import redis
 import numpy as np
@@ -34,6 +35,8 @@ from subvision.rendering.models import RenderTaskConfig
 
 setup_logging(settings.log_level)
 
+logger = logging.getLogger(__name__)
+
 _sync_redis_client = None
 
 
@@ -57,7 +60,7 @@ class RedisEventBus:
         self._lock = asyncio.Lock()
         self._finished = False
 
-    async def publish_async(self, payload: Dict[str, Any]) -> None:
+    async def publish_async(self, payload: dict[str, Any]) -> None:
         """Send an event and store it for reconnecting clients. Nothing follows a finish event."""
         payload["job_id"] = self._job_id
         async with self._lock:
@@ -77,9 +80,9 @@ class RedisEventBus:
                 pipe.publish(f"ws_{self._client_id}", payload_str)
                 await pipe.execute()
             except Exception as e:
-                logging.error(f"EventBus publish failed: {e}")
+                logger.error("Failed to publish an event: %s", e)
 
-    def publish_sync(self, payload: Dict[str, Any]) -> None:
+    def publish_sync(self, payload: dict[str, Any]) -> None:
         if not self._loop.is_closed():
             asyncio.run_coroutine_threadsafe(self.publish_async(payload), self._loop)
 
@@ -99,7 +102,7 @@ class RedisCancellationToken:
             try:
                 self._cached_result = bool(self._sync_redis.exists(f"job:{self._job_id}:cancel"))
             except Exception as e:
-                logging.error(f"Sync cancel check failed for {self._job_id}: {e}")
+                logger.error("Cancel check failed for %s: %s", self._job_id, e)
                 self._cached_result = False
             self._last_check = now
         return self._cached_result
@@ -108,7 +111,7 @@ class RedisCancellationToken:
 class TaskReporter:
     """Turns pipeline callbacks into job events. Every call is also a cancellation point."""
 
-    def __init__(self, bus: RedisEventBus, cancel_token: RedisCancellationToken = None) -> None:
+    def __init__(self, bus: RedisEventBus, cancel_token: RedisCancellationToken | None = None) -> None:
         self._bus = bus
         self._cancel_token = cancel_token
         self._throttle_interval = 0.5
@@ -129,7 +132,7 @@ class TaskReporter:
             self._throttle_ts = now
             self._bus.publish_sync({"type": "progress", "current": current, "total": total, "eta": eta})
 
-    def subtitle(self, item: Dict[str, Any]) -> None:
+    def subtitle(self, item: dict[str, Any]) -> None:
         self._check_cancel()
         self._bus.publish_sync({"type": "subtitle_new", "item": item})
 
@@ -140,9 +143,9 @@ class TaskReporter:
 
 
 async def _run_job(
-    ctx: Dict[str, Any],
-    config: Dict[str, Any],
-    body: Callable[[TaskReporter, RedisCancellationToken], Awaitable[Dict[str, Any]]],
+    ctx: dict[str, Any],
+    config: dict[str, Any],
+    body: Callable[[TaskReporter, RedisCancellationToken], Awaitable[dict[str, Any]]],
 ) -> None:
     """Run a job body and always report its end. ``body`` returns the fields of a successful finish event."""
     client_id = config["client_id"]
@@ -159,15 +162,15 @@ async def _run_job(
         result = await body(TaskReporter(bus, cancellation), cancellation)
         await bus.publish_async({"type": "finish", "success": True, **result})
     except (asyncio.CancelledError, TaskCancelledError):
-        logging.info("Job %s cancelled.", job_id)
+        logger.info("Job %s cancelled.", job_id)
         await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
     except Exception as e:
         if await redis_conn.exists(f"job:{job_id}:cancel"):
             # Deleting a video cancels its jobs, and they may miss the file before they see the flag.
-            logging.info("Job %s cancelled: %s", job_id, e)
+            logger.info("Job %s cancelled: %s", job_id, e)
             await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
             return
-        logging.exception("Job %s failed", job_id)
+        logger.exception("Job %s failed", job_id)
         await bus.publish_async({"type": "finish", "success": False, "error": f"Task Failed: {e}"})
         raise
     finally:
@@ -175,8 +178,8 @@ async def _run_job(
         await clear_active_job_if_match(redis_conn, client_id, job_id)
 
 
-async def process_ocr_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
-    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+async def process_ocr_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
+    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
         # Before loading the model: the job may have been cancelled while it waited in the queue.
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("Job cancelled by user.")
@@ -193,8 +196,8 @@ async def process_ocr_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
     await _run_job(ctx, config, body)
 
 
-async def find_region_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
-    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+async def find_region_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
+    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("Job cancelled by user.")
         video_path = storage_manager.source_path(os.path.basename(config["filename"]))
@@ -206,8 +209,8 @@ async def find_region_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
     await _run_job(ctx, config, body)
 
 
-async def render_blur_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
-    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+async def render_blur_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
+    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
         task_config = RenderTaskConfig(**config)
         output_filename = await render_blur_pipeline(task_config, storage_manager, reporter, cancellation)
         return {"download_url": f"/api/video/download/{output_filename}", "download_filename": output_filename}
@@ -219,25 +222,25 @@ TASKS = {task.__name__: task for task in (process_ocr_task, find_region_task, re
 
 
 def prewarm_ocr() -> None:
-    logging.info("Pre-warming OCR engine...")
+    logger.info("Pre-warming OCR engine...")
     try:
         engine = get_paddle_engine(lang="en", use_gpu=True)
         dummy_frame = np.zeros((100, 100, 3), dtype=np.uint8)
         engine.predict_batch([dummy_frame])
-        logging.info("OCR engine pre-warmed successfully.")
+        logger.info("OCR engine pre-warmed successfully.")
     except Exception as e:
-        logging.error(f"Failed to pre-warm OCR: {e}")
+        logger.error("Failed to pre-warm OCR: %s", e)
 
 
 async def report_interrupted_jobs(redis_conn: aioredis.Redis) -> None:
     """Tell clients about jobs that died with the previous worker, instead of leaving them waiting."""
     for job in await interrupted_jobs(redis_conn):
-        logging.warning("Job %s was interrupted by a worker stop.", job.job_id)
+        logger.warning("Job %s was interrupted by a worker stop.", job.job_id)
         status = await redis_conn.get(f"job_status:{job.job_id}")
         # The worker may have died after the finish event: that result stands.
         if not status or json.loads(status).get("type") != "finish":
 
-            async def body(_reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+            async def body(_reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
                 if cancellation.is_cancelled_sync():
                     raise TaskCancelledError("Job cancelled by user.")
                 raise RuntimeError("The worker stopped before the job was finished.")
@@ -254,7 +257,7 @@ async def _run_safely(job: Awaitable[None]) -> None:
     try:
         await job
     except Exception as e:
-        logging.debug("Job failed: %s", e)
+        logger.debug("Job failed: %s", e)
 
 
 async def _run_until_stop(redis_conn: aioredis.Redis, job: QueuedJob, stop: asyncio.Event) -> None:
@@ -275,10 +278,10 @@ async def work(redis_conn: aioredis.Redis, stop: asyncio.Event) -> None:
         job = await take_job(redis_conn, timeout=1)
         if job is None:
             continue
-        logging.info("Job %s started.", job.job_id)
+        logger.info("Job %s started.", job.job_id)
         await _run_until_stop(redis_conn, job, stop)
         await finish_job(redis_conn, job)
-        logging.info("Job %s ended.", job.job_id)
+        logger.info("Job %s ended.", job.job_id)
 
 
 async def _heartbeat(redis_conn: aioredis.Redis) -> None:
@@ -286,12 +289,12 @@ async def _heartbeat(redis_conn: aioredis.Redis) -> None:
         try:
             await report_alive(redis_conn)
         except Exception as e:
-            logging.warning("Heartbeat failed: %s", e)
+            logger.warning("Heartbeat failed: %s", e)
         await asyncio.sleep(WORKER_ALIVE_TTL_SEC / 3)
 
 
 async def main() -> None:
-    logging.info("Worker starting up...")
+    logger.info("Worker starting up...")
     redis_conn = aioredis.from_url(settings.redis_url)
     # Before the model loads: clients of a crashed worker are already waiting.
     await report_interrupted_jobs(redis_conn)
@@ -308,7 +311,7 @@ async def main() -> None:
     finally:
         heartbeat.cancel()
         await redis_conn.aclose()
-        logging.info("Worker shut down.")
+        logger.info("Worker shut down.")
 
 
 if __name__ == "__main__":

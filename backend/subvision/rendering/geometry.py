@@ -1,6 +1,6 @@
 import math
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 
 def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> int:
@@ -26,7 +26,7 @@ def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> i
     return int(math.ceil(width * font_size * width_multiplier))
 
 
-def _fitted_roi(box: Any, width: int, height: int, settings: Dict[str, Any]) -> Optional[Tuple[int, int, int, int]]:
+def _fitted_roi(box: Any, width: int, height: int, settings: dict[str, Any]) -> tuple[int, int, int, int] | None:
     """Zone around the place where the text was recognised, or None if it is unknown."""
     if not settings.get("fit_text", True) or not isinstance(box, (list, tuple)) or len(box) != 4:
         return None
@@ -39,7 +39,7 @@ def _fitted_roi(box: Any, width: int, height: int, settings: Dict[str, Any]) -> 
     return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
 
 
-def calculate_text_roi(text: str, width: int, height: int, settings: Dict[str, Any], box: Any = None) -> Tuple[int, int, int, int]:
+def calculate_text_roi(text: str, width: int, height: int, settings: dict[str, Any], box: Any = None) -> tuple[int, int, int, int]:
     """Text base rectangle (green area): around ``box``, where the text was recognised, or estimated from the text."""
     if not text:
         return 0, 0, 0, 0
@@ -88,7 +88,7 @@ def calculate_text_roi(text: str, width: int, height: int, settings: Dict[str, A
     return final_x, final_y, final_w, final_h
 
 
-def effect_reach(settings: Dict[str, Any]) -> Tuple[int, int]:
+def effect_reach(settings: dict[str, Any]) -> tuple[int, int]:
     """How far (x, y) an effect spreads beyond the text ROI. The frontend mirrors this to outline it."""
     if settings.get("mode", "hybrid") == "blur":
         feather = max(0, int(settings.get("feather", 30)))
@@ -96,18 +96,18 @@ def effect_reach(settings: Dict[str, Any]) -> Tuple[int, int]:
     return hybrid_reach(int(settings.get("font_size", 21)))
 
 
-def hybrid_reach(font_size_px: int) -> Tuple[int, int]:
+def hybrid_reach(font_size_px: int) -> tuple[int, int]:
     """Margin where hybrid samples the background and dissolves its seam."""
     return max(12, int(font_size_px * 0.5)), max(20, int(font_size_px * 1.4))
 
 
 def expand_roi(
-    roi: Tuple[int, int, int, int],
+    roi: tuple[int, int, int, int],
     pad_x: int,
     pad_y: int,
     frame_w: int,
     frame_h: int,
-) -> Tuple[Tuple[int, int, int, int], Tuple[int, int]]:
+) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
     """ROI grown by the pads within the frame, and the offset of the original ROI inside it."""
     bx, by, bw, bh = roi
     x0 = max(0, bx - pad_x)

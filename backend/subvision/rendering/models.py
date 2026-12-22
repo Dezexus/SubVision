@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Tuple
+from typing import Any
 from pydantic import BaseModel, Field
 
 from subvision.domain.models import BlurSettings
@@ -12,8 +12,8 @@ class RenderTaskConfig(BaseModel):
     filename: str
     client_id: str
     blur_settings: BlurSettings
-    subtitles: List[Dict[str, Any]]
-    track_blur_settings: List[BlurSettings] = Field(default_factory=list)
+    subtitles: list[dict[str, Any]]
+    track_blur_settings: list[BlurSettings] = Field(default_factory=list)
     original_filename: str | None = None
 
     def settings_for_track(self, track: int) -> BlurSettings:
@@ -21,7 +21,7 @@ class RenderTaskConfig(BaseModel):
             return self.track_blur_settings[track]
         return self.blur_settings
 
-    def build_effects(self, settings: BlurSettings | None = None) -> List[Any]:
+    def build_effects(self, settings: BlurSettings | None = None) -> list[Any]:
         """Builds rendering effects for one track's settings (default: blur_settings)."""
         from subvision.rendering.effects.blur import BlurEffect
         from subvision.rendering.effects.inpainting import InpaintEffect
@@ -34,9 +34,9 @@ class RenderTaskConfig(BaseModel):
             return [InpaintEffect(blur_dict)]
         return [BlurEffect(blur_dict)]
 
-    def build_track_effects(self) -> List[Tuple[Any, List[Dict[str, Any]]]]:
+    def build_track_effects(self) -> list[tuple[Any, list[dict[str, Any]]]]:
         """Effects per subtitle track, each paired with that track's subtitles."""
-        by_track: Dict[int, List[Dict[str, Any]]] = {}
+        by_track: dict[int, list[dict[str, Any]]] = {}
         for sub in self.subtitles:
             by_track.setdefault(int(sub.get("track") or 0), []).append(sub)
         if not by_track:

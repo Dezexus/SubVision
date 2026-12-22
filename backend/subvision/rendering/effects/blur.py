@@ -1,6 +1,6 @@
 import functools
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import cv2
 import numpy as np
@@ -26,7 +26,7 @@ def _feather_mask(width: int, height: int, ox: int, oy: int, bw: int, bh: int, f
     return mask
 
 
-def apply_blur_to_frame(frame: np.ndarray, roi: Tuple[int, int, int, int], settings: Dict[str, Any]) -> np.ndarray:
+def apply_blur_to_frame(frame: np.ndarray, roi: tuple[int, int, int, int], settings: dict[str, Any]) -> np.ndarray:
     """Blur the text zone in place.
 
     On the CPU on purpose: the zone is small, so uploading and downloading the
@@ -54,9 +54,9 @@ def apply_blur_to_frame(frame: np.ndarray, roi: Tuple[int, int, int, int], setti
 class BlurEffect:
     """Applies temporal blur regions across frames."""
 
-    def __init__(self, blur_settings: Dict[str, Any]) -> None:
+    def __init__(self, blur_settings: dict[str, Any]) -> None:
         self.blur_settings = blur_settings
-        self.frame_blur_map: Dict[int, List[Tuple[int, int, int, int]]] = {}
+        self.frame_blur_map: dict[int, list[tuple[int, int, int, int]]] = {}
 
     def prepare(
         self,

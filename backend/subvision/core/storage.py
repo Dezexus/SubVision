@@ -4,8 +4,8 @@ import logging
 import asyncio
 import tempfile
 import time
-from contextlib import contextmanager
-from typing import Dict, Iterator
+from contextlib import contextmanager, suppress
+from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ class StorageManager:
     def __init__(self, upload_dir: str = "uploads") -> None:
         self.upload_dir = upload_dir
         self.temp_dir = os.path.join(upload_dir, ".temp")
-        self._locks: Dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
         os.makedirs(self.upload_dir, exist_ok=True)
         os.makedirs(self.temp_dir, exist_ok=True)
 
@@ -130,10 +130,8 @@ class StorageManager:
 
     def touch(self, filename: str) -> None:
         """Mark a stored file as used now; retention counts from its last use."""
-        try:
+        with suppress(FileNotFoundError):
             os.utime(self._inside(self.upload_dir, filename))
-        except FileNotFoundError:
-            pass
 
     def list_expired(self, max_age_sec: float) -> list[str]:
         """Stored files (no directories or dotfiles) unused for longer than max_age_sec."""

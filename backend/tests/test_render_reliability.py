@@ -60,7 +60,7 @@ def test_ffmpeg_writer_close_reports_encoder_failure():
     writer = object.__new__(AsyncVideoWriter)
     writer._closed = False
     writer._proc = Proc()
-    writer._stderr = tempfile.TemporaryFile()
+    writer._stderr = tempfile.TemporaryFile()  # noqa: SIM115 - the writer closes it
     writer._stderr.write(b"No NVENC capable devices found")
 
     with pytest.raises(RuntimeError, match="No NVENC capable devices found"):

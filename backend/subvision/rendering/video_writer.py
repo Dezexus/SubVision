@@ -4,7 +4,6 @@ import shutil
 import subprocess
 import tempfile
 from fractions import Fraction
-from typing import List, Optional, Tuple
 
 import av
 import numpy as np
@@ -66,7 +65,7 @@ def _ffmpeg_cli_has_nvenc(encoder: str = "h264_nvenc") -> bool:
     return True
 
 
-def _resolve_encoder(requested: str) -> Tuple[str, str]:
+def _resolve_encoder(requested: str) -> tuple[str, str]:
     """Return (backend, encoder) where backend is "pyav" or "ffmpeg"."""
     if requested in ("auto", "nvenc"):
         if "h264_nvenc" in av.codecs_available:
@@ -104,16 +103,16 @@ class AsyncVideoWriter:
         self,
         path: str,
         fps: float,
-        size: Tuple[int, int],
+        size: tuple[int, int],
         encoder: str = "auto",
         quality: str = "normal",
         variable_rate: bool = False,
-        color: Optional[ColorInfo] = None,
+        color: ColorInfo | None = None,
     ):
         self.path = path
         self.size = size
         self._closed = False
-        self._proc: Optional[subprocess.Popen] = None
+        self._proc: subprocess.Popen | None = None
         self._stderr = None
         self._variable_rate = variable_rate
         self._color = color
@@ -150,7 +149,7 @@ class AsyncVideoWriter:
         width, height = self.size
         raw_format = DEEP_PIX_FMT if self._color else "bgr24"
         color_options = self._color.ffmpeg_options if self._color else []
-        cmd: List[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *color_options]
+        cmd: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *color_options]
         if self._variable_rate:
             # Raw video carries no timestamps; NUT does.
             cmd.extend(["-f", "nut", "-i", "pipe:0", "-fps_mode", "passthrough", "-enc_time_base", f"{_TIME_BASE.numerator}:{_TIME_BASE.denominator}"])
@@ -165,7 +164,7 @@ class AsyncVideoWriter:
             cmd.extend([f"-{key}:v", value])
         cmd.append(self.path)
         # stderr goes to a file so a chatty ffmpeg can never block on a full pipe.
-        self._stderr = tempfile.TemporaryFile()
+        self._stderr = tempfile.TemporaryFile()  # noqa: SIM115 - closed in close()
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._stderr)
         if self._variable_rate:
             self._pipe = av.open(self._proc.stdin, "w", format="nut")

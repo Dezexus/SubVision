@@ -4,14 +4,15 @@ import os
 import av
 import cv2
 import numpy as np
-from typing import Iterator, Optional, Tuple, Dict, Any
+from typing import Any
+from collections.abc import Iterator
 
 from subvision.core.timeline import get_timeline
 
 logger = logging.getLogger(__name__)
 
 
-def get_video_dar(video_path: str) -> Optional[float]:
+def get_video_dar(video_path: str) -> float | None:
     """Calculate the Display Aspect Ratio using PyAV."""
     try:
         with av.open(video_path) as container:
@@ -25,7 +26,7 @@ def get_video_dar(video_path: str) -> Optional[float]:
         return None
 
 
-def get_video_metadata(video_path: str) -> Dict[str, Any]:
+def get_video_metadata(video_path: str) -> dict[str, Any]:
     """Retrieve essential video metadata using PyAV."""
     try:
         with av.open(video_path) as container:
@@ -60,7 +61,7 @@ def _correct_sar(frame: np.ndarray, src_width: int, src_height: int, dar: float)
 
 
 @functools.lru_cache(maxsize=32)
-def _extract_frame_cached(video_path: str, mtime: float, frame_index: float, dar: Optional[float] = None) -> Optional[Tuple[np.ndarray, int]]:
+def _extract_frame_cached(video_path: str, mtime: float, frame_index: float, dar: float | None = None) -> tuple[np.ndarray, int] | None:
     """Extract the frame shown at ``frame_index / fps``, counted from the first video frame."""
     try:
         with av.open(video_path) as container:
@@ -94,7 +95,7 @@ def _extract_frame_cached(video_path: str, mtime: float, frame_index: float, dar
     return None
 
 
-def extract_frame_cv2(video_path: str, frame_index: float, dar: Optional[float] = None) -> Optional[Tuple[np.ndarray, int]]:
+def extract_frame_cv2(video_path: str, frame_index: float, dar: float | None = None) -> tuple[np.ndarray, int] | None:
     """Extract frame resolving file modification time to prevent stale cache entries."""
     if not video_path or not os.path.exists(video_path):
         return None
@@ -102,15 +103,13 @@ def extract_frame_cv2(video_path: str, frame_index: float, dar: Optional[float] 
     return _extract_frame_cached(video_path, mtime, frame_index, dar)
 
 
-def iter_frames(video_path: str, step: int = 1, fps: float = 25.0) -> Iterator[Tuple[int, float, np.ndarray]]:
+def iter_frames(video_path: str, step: int = 1, fps: float = 25.0) -> Iterator[tuple[int, float, np.ndarray]]:
     """Yield video frames sequentially using PyAV."""
     with av.open(video_path) as container:
         stream = container.streams.video[0]
         stream.codec_context.thread_type = "AUTO"
-        frame_idx = 0
-        for frame in container.decode(stream):
+        for frame_idx, frame in enumerate(container.decode(stream)):
             if frame_idx % step == 0:
                 img = frame.to_ndarray(format="bgr24")
                 timestamp = frame_idx / fps
                 yield frame_idx, timestamp, img
-            frame_idx += 1

@@ -86,7 +86,7 @@ async def start_process(config: ProcessConfig, request: Request):
     try:
         return await _start_job(request, "ocr", "process_ocr_task", config)
     except Exception as e:
-        logger.error(f"Failed to enqueue task: {e}", exc_info=True)
+        logger.error("Failed to enqueue task: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -97,7 +97,7 @@ async def find_region(config: FindRegionConfig, request: Request):
     try:
         return await _start_job(request, "find", "find_region_task", config)
     except Exception as e:
-        logger.error(f"Failed to enqueue task: {e}", exc_info=True)
+        logger.error("Failed to enqueue task: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -155,7 +155,7 @@ async def preview_blur_frame(config: BlurPreviewConfig):
         return StreamingResponse(BytesIO(encoded_img.tobytes()), media_type="image/jpeg")
 
     except Exception as e:
-        logger.error(f"Preview generation failed: {e}", exc_info=True)
+        logger.error("Preview generation failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -166,5 +166,5 @@ async def render_blur_video(config: RenderConfig, request: Request):
     try:
         return await _start_job(request, "blur", "render_blur_task", config)
     except Exception as e:
-        logger.error(f"Failed to enqueue render task: {e}", exc_info=True)
+        logger.error("Failed to enqueue render task: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

@@ -135,7 +135,6 @@ def test_aggregator_abuts_one_sample_residual_keeps_pauses():
     assert agg2.srt_data[1]["start"] - agg2.srt_data[0]["end"] == pytest.approx(0.1, abs=0.02)
 
 
-
 def test_smart_skip_reuses_result_without_ocr(monkeypatch):
     from subvision.processing.pipeline import run_ocr_pipeline
 

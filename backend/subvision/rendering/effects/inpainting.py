@@ -9,7 +9,8 @@ blur is the reliability floor.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any
+from collections.abc import Callable, Sequence
 
 import cv2
 import numpy as np
@@ -70,7 +71,7 @@ def _odd_kernel_size(size: int, max_dim: int) -> int:
     return k | 1
 
 
-def _background_mask(frame: np.ndarray, clean: np.ndarray, roi: Tuple[int, int, int, int], font_size_px: int) -> Optional[np.ndarray]:
+def _background_mask(frame: np.ndarray, clean: np.ndarray, roi: tuple[int, int, int, int], font_size_px: int) -> np.ndarray | None:
     """Pixels of the ROI that look the same without the cue, or None if the scene has changed."""
     if clean.shape != frame.shape:
         return None
@@ -85,7 +86,7 @@ def _background_mask(frame: np.ndarray, clean: np.ndarray, roi: Tuple[int, int, 
     return ~changed[oy : oy + roi[3], ox : ox + roi[2]]
 
 
-def _mask_thresholds(noise: Optional[float]) -> Tuple[float, float]:
+def _mask_thresholds(noise: float | None) -> tuple[float, float]:
     """Edge and stroke thresholds of the text mask for a noise deviation; None means unknown."""
     raised = (noise or 0.0) * _LEVELS_PER_NOISE
     return float(np.clip(raised, *_EDGE_LEVELS)), float(np.clip(raised, *_STROKE_LEVELS))
@@ -93,7 +94,7 @@ def _mask_thresholds(noise: Optional[float]) -> Tuple[float, float]:
 
 def generate_text_mask(
     frame: np.ndarray,
-    roi: Tuple[int, int, int, int],
+    roi: tuple[int, int, int, int],
     font_size_px: int,
     clean_frames: Sequence[np.ndarray] = (),
 ) -> np.ndarray:
@@ -152,11 +153,11 @@ def _close_glyphs(strokes: np.ndarray, font_size_px: int) -> np.ndarray:
 
 def tight_box_from_mask(
     mask: np.ndarray,
-    roi: Tuple[int, int, int, int],
+    roi: tuple[int, int, int, int],
     pad: int,
     *,
     keep_height: bool = False,
-) -> Tuple[Tuple[int, int, int, int], np.ndarray]:
+) -> tuple[tuple[int, int, int, int], np.ndarray]:
     """Shrink ROI to mask bbox (+pad) when mask is non-empty; else keep full ROI.
 
     keep_height=True: tighten only horizontally so vertical feather still has room
@@ -185,7 +186,7 @@ def tight_box_from_mask(
     return abs_roi, cropped
 
 
-def median_masks(masks: List[np.ndarray]) -> Optional[np.ndarray]:
+def median_masks(masks: list[np.ndarray]) -> np.ndarray | None:
     """Pixel-wise median of binary masks (stabilises cue-local flicker)."""
     valid = [m for m in masks if m is not None and m.size > 0]
     if not valid:
@@ -205,7 +206,7 @@ def _mask_coverage(mask: np.ndarray) -> float:
     return float(cv2.countNonZero(mask)) / float(mask.size)
 
 
-def _band_center_y(h: int, font_size_px: int, hint_mask: Optional[np.ndarray]) -> int:
+def _band_center_y(h: int, font_size_px: int, hint_mask: np.ndarray | None) -> int:
     cy = h // 2
     if hint_mask is not None and hint_mask.size == h * hint_mask.shape[1] and hint_mask.any():
         row_density = (hint_mask > 0).sum(axis=1).astype(np.float32)
@@ -256,7 +257,7 @@ def _band_blur_alpha(
     h: int,
     w: int,
     font_size_px: int,
-    hint_mask: Optional[np.ndarray],
+    hint_mask: np.ndarray | None,
     *,
     pad_y: int,
 ) -> np.ndarray:
@@ -293,13 +294,13 @@ def _gaussian_blur_blend(
 
 
 def _hybrid_work_area(
-    frame_shape: Tuple[int, ...],
-    roi: Tuple[int, int, int, int],
+    frame_shape: tuple[int, ...],
+    roi: tuple[int, int, int, int],
     font_size_px: int,
     mask: np.ndarray,
-) -> Optional[Tuple[Tuple[int, int, int, int], np.ndarray, int, int]]:
+) -> tuple[tuple[int, int, int, int], np.ndarray, int, int] | None:
     """Expanded region hybrid works on, the text mask placed in it, and its paddings."""
-    bx, by, bw, bh = roi
+    _, _, bw, bh = roi
     if bw <= 0 or bh <= 0:
         return None
 
@@ -307,7 +308,7 @@ def _hybrid_work_area(
     # Expand so blur samples hair/bg above & below the green UI box; seam dissolves outside it.
     pad_x, pad_y = hybrid_reach(font_size_px)
     work_roi, (ox, oy) = expand_roi(roi, pad_x, pad_y, fw, fh)
-    wx, wy, ww, wh = work_roi
+    _, _, ww, wh = work_roi
     if ww <= 0 or wh <= 0:
         return None
 
@@ -359,14 +360,14 @@ def _telea_fill(crop: np.ndarray, mask: np.ndarray, radius: int) -> np.ndarray:
     return cv2.resize(filled, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
-def _noise_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> Optional[float]:
+def _noise_level(frame: np.ndarray, area: tuple[int, int, int, int]) -> float | None:
     """Standard deviation of the noise right above and below the area, in 8-bit levels.
 
     None if the area leaves no room to measure it.
     """
     x, y, w, h = area
     block = 8
-    levels: List[np.ndarray] = []
+    levels: list[np.ndarray] = []
     for y0, y1 in ((max(0, y - 4 * block), y), (y + h, min(frame.shape[0], y + h + 4 * block))):
         rows, columns = (y1 - y0) // block, w // block
         if rows <= 0 or columns <= 0:
@@ -382,7 +383,7 @@ def _noise_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> Optional
     return float(np.percentile(np.concatenate(levels), 25))
 
 
-def _grain_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> float:
+def _grain_level(frame: np.ndarray, area: tuple[int, int, int, int]) -> float:
     """Grain to give back to the replaced pixels of the area."""
     return min(_GRAIN_MAX, _noise_level(frame, area) or 0.0)
 
@@ -397,7 +398,7 @@ def _add_grain(crop: np.ndarray, alpha: np.ndarray, level: float, seed: int) -> 
     return np.clip(np.rint(crop + noise[..., None]), 0, 255).astype(np.uint8)
 
 
-def _local_mean(values: np.ndarray, known: np.ndarray, size: int) -> Tuple[np.ndarray, np.ndarray]:
+def _local_mean(values: np.ndarray, known: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
     """Mean of the known pixels around each pixel, and whether there were enough of them."""
     weight = cv2.blur(known.astype(np.float32), (size, size))
     total = cv2.blur(values * (known if values.ndim == 2 else known[..., None]), (size, size))
@@ -419,7 +420,7 @@ def _restore_from(
     work_mask: np.ndarray,
     font_size_px: int,
     noise: float,
-) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray | None]:
     """Background of the crop taken from a frame without the cue, and how far to trust it, 0 to 1.
 
     Trust is None where nothing around the text has changed since that frame. It drops near
@@ -459,7 +460,7 @@ def _shows_ghost(crop: np.ndarray, reference: np.ndarray, glyphs: np.ndarray, kn
     return float(np.corrcoef(stands_out, text)[0, 1]) > _GHOST_CORRELATION
 
 
-def _decode(reference: Reference, shape: Tuple[int, ...]) -> Optional[np.ndarray]:
+def _decode(reference: Reference, shape: tuple[int, ...]) -> np.ndarray | None:
     image = cv2.imdecode(np.frombuffer(reference, np.uint8), cv2.IMREAD_COLOR)
     return image.astype(np.float32) if image is not None and image.shape == shape else None
 
@@ -467,10 +468,10 @@ def _decode(reference: Reference, shape: Tuple[int, ...]) -> Optional[np.ndarray
 def cue_references(
     samples: Sequence[np.ndarray],
     clean_frames: Sequence[np.ndarray],
-    roi: Tuple[int, int, int, int],
+    roi: tuple[int, int, int, int],
     font_size_px: int,
     mask: np.ndarray,
-) -> Tuple[Reference, ...]:
+) -> tuple[Reference, ...]:
     """Frames next to a cue to take its background from, as crops of the zone.
 
     A frame is kept only if a sample of the cue proves it: the same scene, with the text
@@ -511,11 +512,11 @@ def cue_references(
 
 def _apply_hybrid_inpaint(
     frame: np.ndarray,
-    roi: Tuple[int, int, int, int],
+    roi: tuple[int, int, int, int],
     font_size_px: int,
-    mask: Optional[np.ndarray] = None,
+    mask: np.ndarray | None = None,
     *,
-    blur_settings: Optional[Dict[str, Any]] = None,
+    blur_settings: dict[str, Any] | None = None,
     grain_seed: int = 0,
     references: Sequence[Reference] = (),
 ) -> np.ndarray:
@@ -567,9 +568,9 @@ def _apply_hybrid_inpaint(
 
 def _hybrid_fill(
     frame: np.ndarray,
-    area: Tuple[Tuple[int, int, int, int], np.ndarray, int, int],
+    area: tuple[tuple[int, int, int, int], np.ndarray, int, int],
     font_size_px: int,
-    blur_settings: Optional[Dict[str, Any]],
+    blur_settings: dict[str, Any] | None,
     grain_seed: int,
 ) -> np.ndarray:
     """The work area with glyphs inpainted, the soft band blurred and grain restored."""
@@ -600,7 +601,7 @@ def _hybrid_fill(
     return _add_grain(crop, 1.0 - kept, _grain_level(frame, (wx, wy, ww, wh)), grain_seed)
 
 
-def cue_mask_samples(start_f: int, end_f: int) -> List[int]:
+def cue_mask_samples(start_f: int, end_f: int) -> list[int]:
     """Frames hybrid builds a cue's text mask from: up to five, spread over the cue."""
     span = end_f - start_f
     if span <= 1:
@@ -609,7 +610,7 @@ def cue_mask_samples(start_f: int, end_f: int) -> List[int]:
     return sorted({start_f + int(round(i * (span - 1) / max(n_samples - 1, 1))) for i in range(n_samples)})
 
 
-def clean_frame_indexes(start_f: int, end_f: int, fps: float, total_frames: int, busy: np.ndarray) -> List[int]:
+def clean_frame_indexes(start_f: int, end_f: int, fps: float, total_frames: int, busy: np.ndarray) -> list[int]:
     """The nearest frame before and after a cue where its track shows no cue."""
     gap = max(1, round(_CLEAN_GAP_SEC * fps))
     reach = max(gap, round(_CLEAN_SEARCH_SEC * fps))
@@ -625,11 +626,11 @@ def clean_frame_indexes(start_f: int, end_f: int, fps: float, total_frames: int,
 
 
 def cue_text_mask(
-    sample_masks: List[np.ndarray],
-    roi: Tuple[int, int, int, int],
+    sample_masks: list[np.ndarray],
+    roi: tuple[int, int, int, int],
     pad: int,
-    refined_masks: Optional[List[np.ndarray]] = None,
-) -> Tuple[Tuple[int, int, int, int], np.ndarray]:
+    refined_masks: list[np.ndarray] | None = None,
+) -> tuple[tuple[int, int, int, int], np.ndarray]:
     """Stabilised text mask of a cue and the ROI tightened to it.
 
     An empty mask keeps the geometric ROI, so the cue still gets the band.
@@ -648,20 +649,20 @@ def cue_text_mask(
     return roi, np.zeros((roi[3], roi[2]), dtype=np.uint8)
 
 
-def cue_frame_range(cue: Dict[str, Any], fps: float, total_frames: int) -> Tuple[int, int]:
+def cue_frame_range(cue: dict[str, Any], fps: float, total_frames: int) -> tuple[int, int]:
     """Frames hybrid changes for a cue with nominal times: one extra on each side."""
     return max(0, int(cue["start"] * fps) - 1), min(total_frames, int(cue["end"] * fps) + 1)
 
 
 def cue_work_area(
-    roi: Tuple[int, int, int, int],
+    roi: tuple[int, int, int, int],
     font_size_px: int,
-    frames: Tuple[int, int],
+    frames: tuple[int, int],
     fps: float,
     total_frames: int,
     busy: np.ndarray,
-    read_frame: Callable[[int], Optional[np.ndarray]],
-) -> Tuple[Tuple[int, int, int, int], np.ndarray, Tuple[Reference, ...]]:
+    read_frame: Callable[[int], np.ndarray | None],
+) -> tuple[tuple[int, int, int, int], np.ndarray, tuple[Reference, ...]]:
     """Region, text mask and background frames hybrid uses on every frame of a cue. The render and the preview share it.
 
     ``busy`` marks the frames where the track shows a cue; ``read_frame`` returns a frame by its number.
@@ -669,9 +670,9 @@ def cue_work_area(
     start_f, end_f = frames
     clean_idxs = clean_frame_indexes(start_f, end_f, fps, total_frames, busy)
     clean_frames = [frame for frame in map(read_frame, clean_idxs) if frame is not None]
-    samples: List[np.ndarray] = []
-    sample_masks: List[np.ndarray] = []
-    refined_masks: List[np.ndarray] = []
+    samples: list[np.ndarray] = []
+    sample_masks: list[np.ndarray] = []
+    refined_masks: list[np.ndarray] = []
     # Only the sparse samples are decoded, rather than every frame of the cue.
     for idx in cue_mask_samples(start_f, end_f):
         frame = read_frame(idx)
@@ -688,15 +689,15 @@ def cue_work_area(
 class InpaintEffect:
     """Hybrid inpaint + band blur. Masks are stabilised per cue; empty mask still blurs."""
 
-    def __init__(self, blur_settings: Dict[str, Any]) -> None:
+    def __init__(self, blur_settings: dict[str, Any]) -> None:
         self.blur_settings = blur_settings
         self.font_size_px = int(blur_settings.get("font_size", 21))
         # frame -> list of (roi, mask, background frames); mask may be all-zeros → band-blur only
-        self.frame_inpaint_map: Dict[int, List[Tuple[Tuple[int, int, int, int], np.ndarray, Tuple[Reference, ...]]]] = {}
+        self.frame_inpaint_map: dict[int, list[tuple[tuple[int, int, int, int], np.ndarray, tuple[Reference, ...]]]] = {}
 
     def prepare(
         self,
-        subtitles: List[Dict[str, Any]],
+        subtitles: list[dict[str, Any]],
         width: int,
         height: int,
         fps: float,
@@ -706,7 +707,7 @@ class InpaintEffect:
         self.frame_inpaint_map.clear()
         timeline = get_timeline(video_path)
 
-        def read_frame(index: int) -> Optional[np.ndarray]:
+        def read_frame(index: int) -> np.ndarray | None:
             # The shape of the stored frame turns off aspect correction: rendering uses stored pixels.
             extracted = extract_frame_cv2(video_path, timeline.frame_to_time(index) * fps, dar=width / height)
             return extracted[0] if extracted else None

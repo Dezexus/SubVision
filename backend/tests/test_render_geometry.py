@@ -58,7 +58,7 @@ def test_generate_text_mask_matches_roi_size():
     roi = (200, 300, 150, 40)
     frame = np.random.randint(0, 256, (height, width, 3), dtype=np.uint8)
     mask = generate_text_mask(frame, roi, font_size_px=30)
-    bx, by, bw, bh = roi
+    _, _, bw, bh = roi
     assert mask.shape == (bh, bw)
 
 
@@ -79,7 +79,7 @@ def test_tight_box_keep_height_only_shrinks_width():
     mask = np.zeros((80, 200), dtype=np.uint8)
     mask[20:40, 50:150] = 255
     tight, cropped = tight_box_from_mask(mask, roi, pad=2, keep_height=True)
-    tx, ty, tw, th = tight
+    _, ty, tw, th = tight
     assert tw < 200
     assert th == 80
     assert ty == 200

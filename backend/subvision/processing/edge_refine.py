@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper
 from subvision.processing.text_utils import is_similar, normalize_text
