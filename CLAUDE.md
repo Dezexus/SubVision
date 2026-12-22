@@ -56,7 +56,7 @@ This flow spans `api/routers/processing.py`, `core/jobs.py`, `worker.py`, and `f
 1. A router enqueues a job with ID `{ocr|blur}_{client_id}_{8hex}`. This format is a contract: `parse_client_id_from_job_id`, `job_kind`, and the frontend's `bindActiveJobId` all parse it.
 2. `_register_active_job` records the job and cancels the client's previous one, so each client has one active job. The worker runs `max_jobs = 1` because all jobs share one GPU.
 3. Worker events go through Redis pub/sub on `ws_{client_id}`. The API relays them to `/ws/{client_id}`.
-4. Events are also persisted for reconnects: `job_status:{job_id}` and `client_last_state:{client_id}`. Progress must never overwrite a terminal `finish`/`error` state.
+4. Events are also persisted for reconnects: progress and `finish` in `job_status:{job_id}`, `finish` alone in `client_last_state:{client_id}`. `RedisEventBus` sends nothing after `finish`, so progress never overwrites it. `_run_job` publishes `finish` before it clears `active_job`.
 5. The frontend recovers through `GET /api/session/status/{client_id}`, then calls `POST /api/session/ack` so a terminal state is delivered once.
 
 Clears of `active_job` and acks of `client_last_state` are compare-and-delete Lua scripts in `core/jobs.py`, because a replaced job's late cleanup must not clobber its successor.
@@ -80,6 +80,8 @@ To add a job kind, update `WorkerSettings.functions`, `job_kind`, and `bindActiv
 ### Storage
 
 `core/library.py` lists the user's folder (`MEDIA_DIR`, mounted read-only at `/media`). Opening a video copies it into storage, so deletion and retention never touch the original.
+
+Jobs read the source in place (`StorageManager.source_path`) and write into `work_dir()`, inside `uploads/.temp`. `publish` is a rename on the same volume, so an unfinished render is never visible.
 
 Client-supplied names pass `validate_filename`, which rejects paths with HTTP 400, and `StorageManager` refuses to leave its directory. `cleanup_loop` deletes files unused for `FILE_RETENTION_DAYS`, except those with a `pending_jobs:{file}` key; starting a job refreshes a file's age.
 

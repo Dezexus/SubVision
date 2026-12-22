@@ -2,8 +2,10 @@ import os
 import shutil
 import logging
 import asyncio
+import tempfile
 import time
-from typing import Dict
+from contextlib import contextmanager
+from typing import Dict, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -77,27 +79,20 @@ class StorageManager:
             finally:
                 self._locks.pop(filename, None)
 
-    async def copy_from(self, key: str, dest: str) -> bool:
-        """Copy a stored file to a destination path."""
-        src = self._inside(self.upload_dir, key)
-        if not os.path.exists(src):
-            return False
-        try:
-            await asyncio.to_thread(shutil.copy2, src, dest)
-            return True
-        except Exception as e:
-            logger.error("Failed to copy %s to %s: %s", key, dest, e)
-            return False
+    def source_path(self, key: str) -> str | None:
+        """Path of a stored file to read in place, or None if it is gone."""
+        path = self._inside(self.upload_dir, key)
+        return path if os.path.isfile(path) else None
 
-    async def copy_to(self, src: str, key: str) -> bool:
-        """Copy a local file into storage."""
-        dest = self._inside(self.upload_dir, key)
-        try:
-            await asyncio.to_thread(shutil.copy2, src, dest)
-            return True
-        except Exception as e:
-            logger.error("Failed to copy %s into storage key %s: %s", src, key, e)
-            return False
+    @contextmanager
+    def work_dir(self) -> Iterator[str]:
+        """Temporary directory on the same volume as the stored files, so ``publish`` is a rename."""
+        with tempfile.TemporaryDirectory(dir=self.temp_dir, prefix="job_") as path:
+            yield path
+
+    def publish(self, src: str, key: str) -> None:
+        """Move a finished file into storage. It appears under ``key`` only when complete."""
+        os.replace(src, self._inside(self.upload_dir, key))
 
     async def import_file(self, src: str, key: str) -> bool:
         """Copy an outside file into storage. It appears under ``key`` only when complete."""

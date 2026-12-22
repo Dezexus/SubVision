@@ -1,5 +1,6 @@
 """Every way a job can end must reach the client and free its Redis state."""
 
+import asyncio
 import inspect
 import json
 
@@ -31,22 +32,19 @@ async def redis_conn(monkeypatch):
 
 
 async def _run(monkeypatch, redis_conn, job_id, outcome):
-    """Run a job whose pipeline returns ``outcome``, or raises it."""
+    """Run a job whose pipeline returns ``outcome``, raises it, or calls it."""
 
     def finish():
         if isinstance(outcome, BaseException):
             raise outcome
-        return outcome
+        return outcome() if callable(outcome) else outcome
 
     async def render(*_args):
         return finish()
 
-    async def copy_from(*_args):
-        return True
-
     monkeypatch.setattr(worker, "run_ocr_pipeline", lambda *_args: finish())
     monkeypatch.setattr(worker, "render_blur_pipeline", render)
-    monkeypatch.setattr(worker.storage_manager, "copy_from", copy_from)
+    monkeypatch.setattr(worker.storage_manager, "source_path", lambda key: key)
 
     await redis_conn.sadd(f"pending_jobs:{FILE}", job_id)
     if not await redis_conn.exists(f"active_job:{CLIENT}"):
@@ -95,6 +93,35 @@ async def test_crash_is_reported(monkeypatch, redis_conn, job_id):
         await _run(monkeypatch, redis_conn, job_id, RuntimeError("boom"))
     state = await _final_state(redis_conn, job_id)
     assert state["success"] is False and state["error"] == "Task Failed: boom"
+
+
+async def test_deleting_the_video_of_a_running_job_is_a_cancellation(monkeypatch, redis_conn):
+    def video_deleted():
+        worker.get_sync_redis().set(f"job:{OCR_JOB}:cancel", "1")
+        raise FileNotFoundError(FILE)
+
+    await _run(monkeypatch, redis_conn, OCR_JOB, video_deleted)
+    assert (await _final_state(redis_conn, OCR_JOB))["error"] == "Task Cancelled"
+
+
+async def test_nothing_follows_the_finish_event(redis_conn):
+    await set_active_job(redis_conn, CLIENT, OCR_JOB, FILE)
+    bus = worker.RedisEventBus(redis_conn, CLIENT, OCR_JOB, asyncio.get_running_loop())
+    await bus.publish_async({"type": "progress", "current": 1, "total": 2, "eta": ""})
+    assert json.loads(await redis_conn.get(f"job_status:{OCR_JOB}"))["current"] == 1
+    await bus.publish_async({"type": "finish", "success": True})
+    await bus.publish_async({"type": "progress", "current": 2, "total": 2, "eta": ""})
+    for key in (f"job_status:{OCR_JOB}", f"client_last_state:{CLIENT}"):
+        assert json.loads(await redis_conn.get(key))["type"] == "finish"
+
+
+async def test_progress_extends_only_its_own_active_job(redis_conn):
+    await redis_conn.set(f"active_job:{CLIENT}", OCR_JOB, ex=10)
+    loop = asyncio.get_running_loop()
+    await worker.RedisEventBus(redis_conn, CLIENT, BLUR_JOB, loop).publish_async({"type": "progress"})
+    assert await redis_conn.ttl(f"active_job:{CLIENT}") <= 10
+    await worker.RedisEventBus(redis_conn, CLIENT, OCR_JOB, loop).publish_async({"type": "progress"})
+    assert await redis_conn.ttl(f"active_job:{CLIENT}") > 10
 
 
 async def test_replaced_job_leaves_its_successor_active(monkeypatch, redis_conn):

@@ -3,7 +3,6 @@ import logging
 import json
 import time
 import os
-import tempfile
 from typing import Any, Awaitable, Callable, Dict
 import redis.asyncio as aioredis
 import redis
@@ -15,8 +14,9 @@ from subvision.core.logging_config import setup_logging
 from subvision.core.storage import storage_manager
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.jobs import (
+    JOB_META_TTL_SEC,
     clear_active_job_if_match,
-    touch_active_job,
+    extend_active_job,
 )
 from subvision.processing.pipeline import run_ocr_pipeline
 from subvision.processing.ocr_engine import get_paddle_engine
@@ -44,32 +44,31 @@ class RedisEventBus:
         self._client_id = client_id
         self._job_id = job_id
         self._loop = loop
+        # Events are sent one at a time, in the order they were queued.
+        self._lock = asyncio.Lock()
+        self._finished = False
 
     async def publish_async(self, payload: Dict[str, Any]) -> None:
+        """Send an event and store it for reconnecting clients. Nothing follows a finish event."""
         payload["job_id"] = self._job_id
-        try:
-            payload_str = json.dumps(payload, default=str)
-            await self._redis.publish(f"ws_{self._client_id}", payload_str)
-            msg_type = payload.get("type")
-            if msg_type in ("progress", "finish", "error"):
-                await self._redis.setex(f"job_status:{self._job_id}", 86400, payload_str)
-            if msg_type == "progress":
-                await touch_active_job(self._redis, self._client_id, self._job_id)
-            # Persist last state for UI recovery. Never let progress overwrite a terminal finish/error.
-            if msg_type in ("finish", "error"):
-                await self._redis.setex(f"client_last_state:{self._client_id}", 86400, payload_str)
-            elif msg_type == "progress":
-                existing = await self._redis.get(f"client_last_state:{self._client_id}")
-                if existing:
-                    try:
-                        prev = json.loads(existing)
-                        if prev.get("type") in ("finish", "error") and prev.get("job_id") == self._job_id:
-                            return
-                    except (json.JSONDecodeError, TypeError):
-                        pass
-                await self._redis.setex(f"client_last_state:{self._client_id}", 86400, payload_str)
-        except Exception as e:
-            logging.error(f"EventBus publish failed: {e}")
+        async with self._lock:
+            if self._finished:
+                return
+            try:
+                payload_str = json.dumps(payload, default=str)
+                msg_type = payload.get("type")
+                self._finished = msg_type == "finish"
+                pipe = self._redis.pipeline()
+                if msg_type in ("progress", "finish"):
+                    pipe.setex(f"job_status:{self._job_id}", JOB_META_TTL_SEC, payload_str)
+                if msg_type == "progress":
+                    extend_active_job(pipe, self._client_id, self._job_id)
+                elif msg_type == "finish":
+                    pipe.setex(f"client_last_state:{self._client_id}", JOB_META_TTL_SEC, payload_str)
+                pipe.publish(f"ws_{self._client_id}", payload_str)
+                await pipe.execute()
+            except Exception as e:
+                logging.error(f"EventBus publish failed: {e}")
 
     def publish_sync(self, payload: Dict[str, Any]) -> None:
         if not self._loop.is_closed():
@@ -147,14 +146,6 @@ class TaskReporter:
         self._bus.publish_sync({"type": "progress", "current": self._total or t, "total": self._total or t, "eta": "00:00"})
 
 
-class StorageAdapter:
-    async def copy_from(self, key: str, dest: str) -> bool:
-        return await storage_manager.copy_from(key, dest)
-
-    async def copy_to(self, src: str, key: str) -> bool:
-        return await storage_manager.copy_to(src, key)
-
-
 async def _run_job(
     ctx: Dict[str, Any],
     config: Dict[str, Any],
@@ -178,6 +169,11 @@ async def _run_job(
         logging.info("Job %s cancelled.", job_id)
         await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
     except Exception as e:
+        if await redis_conn.exists(f"job:{job_id}:cancel"):
+            # Deleting a video cancels its jobs, and they may miss the file before they see the flag.
+            logging.info("Job %s cancelled: %s", job_id, e)
+            await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
+            return
         logging.exception("Job %s failed", job_id)
         await bus.publish_async({"type": "finish", "success": False, "error": f"Task Failed: {e}"})
         raise
@@ -188,18 +184,18 @@ async def _run_job(
 
 async def process_ocr_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
-        safe_filename = os.path.basename(config["filename"])
-        with tempfile.TemporaryDirectory() as tmpdir:
-            local_video_path = os.path.join(tmpdir, safe_filename)
-            reporter.log("Downloading video from storage...")
-            if not await storage_manager.copy_from(safe_filename, local_video_path):
-                raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
+        # Before loading the model: the job may have been cancelled while it waited in the queue.
+        if cancellation.is_cancelled_sync():
+            raise TaskCancelledError("Job cancelled by user.")
+        video_path = storage_manager.source_path(os.path.basename(config["filename"]))
+        if video_path is None:
+            raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
 
-            items = await asyncio.to_thread(run_ocr_pipeline, local_video_path, config, reporter, cancellation)
-            # The pipeline returns None only when it was cancelled.
-            if items is None or cancellation.is_cancelled_sync():
-                raise TaskCancelledError("Job cancelled by user.")
-            return {"subtitles": items}
+        items = await asyncio.to_thread(run_ocr_pipeline, video_path, config, reporter, cancellation)
+        # The pipeline returns None only when it was cancelled.
+        if items is None or cancellation.is_cancelled_sync():
+            raise TaskCancelledError("Job cancelled by user.")
+        return {"subtitles": items}
 
     await _run_job(ctx, config, body)
 
@@ -212,7 +208,7 @@ async def render_blur_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
             if raw:
                 task_config = task_config.model_copy(update={"original_filename": raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)})
 
-        output_filename = await render_blur_pipeline(task_config, StorageAdapter(), reporter, cancellation)
+        output_filename = await render_blur_pipeline(task_config, storage_manager, reporter, cancellation)
         return {"download_url": f"/api/video/download/{output_filename}", "download_filename": output_filename}
 
     await _run_job(ctx, config, body)
