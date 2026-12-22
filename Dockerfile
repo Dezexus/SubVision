@@ -10,14 +10,13 @@ FROM python:3.12-slim-bookworm AS python-base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # eatmydata skips the fsync after every package. A layer does not need it, and on
 # a hard disk it makes this step several times slower.
-# Debian's ffmpeg has NVENC; procps provides pgrep for the worker healthcheck.
+# Debian's ffmpeg has NVENC.
 RUN apt-get update && apt-get install -y --no-install-recommends eatmydata \
     && eatmydata apt-get install -y --no-install-recommends \
     ffmpeg \
     libgl1 \
     libglib2.0-0 \
     libgomp1 \
-    procps \
     tzdata \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*

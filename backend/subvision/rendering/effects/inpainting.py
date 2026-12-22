@@ -411,7 +411,7 @@ class InpaintEffect:
         # frame -> list of (roi, mask); mask may be all-zeros → band-blur only
         self.frame_inpaint_map: Dict[int, List[Tuple[Tuple[int, int, int, int], np.ndarray]]] = {}
 
-    async def prepare(
+    def prepare(
         self,
         subtitles: List[Dict[str, Any]],
         width: int,

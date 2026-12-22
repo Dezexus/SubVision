@@ -138,7 +138,7 @@ class BlurEffect:
         self.blur_settings = blur_settings
         self.frame_blur_map: Dict[int, List[Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]]]] = {}
 
-    async def prepare(
+    def prepare(
         self,
         subtitles: list[dict[str, Any]],
         width: int,

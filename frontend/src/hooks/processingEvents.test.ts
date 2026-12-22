@@ -135,6 +135,20 @@ describe('applySessionStatus', () => {
     expect(useUIStore.getState().toasts).toHaveLength(0);
   });
 
+  it('keeps local edits when a finished job is still listed as active', () => {
+    store().setSubtitles([sub(1)]);
+    const outcome = applySessionStatus({
+      has_active_job: true,
+      job_id: OCR_JOB,
+      last_state: { type: 'finish', success: true, subtitles: [sub(8), sub(9)], job_id: OCR_JOB },
+    }, { showToast: true });
+    expect(store().subtitles.map((s) => s.id)).toEqual([1]);
+    expect(store().isProcessing).toBe(false);
+    expect(store().activeOcrJobId).toBeNull();
+    expect(outcome.ackJobId).toBe(OCR_JOB);
+    expect(useUIStore.getState().toasts).toHaveLength(0);
+  });
+
   it('clears a stale processing flag when the server has no job', () => {
     startJob(OCR_JOB);
     applySessionStatus({ has_active_job: false, job_id: null, last_state: null }, { showToast: false });

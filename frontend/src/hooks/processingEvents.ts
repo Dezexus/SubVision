@@ -132,9 +132,14 @@ export function applySessionStatus(res: SessionStatus, opts: { showToast: boolea
   const local = useProcessingStore.getState();
 
   if (res.has_active_job && res.job_id) {
+    const sameJob = !state?.job_id || state.job_id === res.job_id;
+    if (state?.type === 'finish' && sameJob && !local.isProcessing) {
+      // The job is over and its result was already applied: the user may have edited it since.
+      softRecoverFinish(state);
+      return { progressed: false, ackJobId: state.job_id || res.job_id };
+    }
     bindActiveJobId(res.job_id);
     if (!local.isProcessing) local.setProcessing(true);
-    const sameJob = !state?.job_id || state.job_id === res.job_id;
     if (state?.type === 'progress' && sameJob) {
       local.updateProgress(state.current, state.total, state.eta);
       return { progressed: true };

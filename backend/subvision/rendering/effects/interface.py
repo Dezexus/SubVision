@@ -3,7 +3,7 @@ import numpy as np
 
 
 class Effect(Protocol):
-    async def prepare(
+    def prepare(
         self,
         subtitles: list[dict[str, Any]],
         width: int,

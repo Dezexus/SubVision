@@ -2,8 +2,6 @@ import json
 import logging
 from typing import Any, Optional
 
-from arq import ArqRedis
-from arq.jobs import Job
 import redis.asyncio as aioredis
 
 logger = logging.getLogger(__name__)
@@ -131,14 +129,17 @@ async def get_job_meta(redis_conn: aioredis.Redis, job_id: str) -> Optional[dict
 
 
 async def cancel_job(
-    pool: ArqRedis,
     redis_conn: aioredis.Redis,
     job_id: str,
     client_id: str | None = None,
 ) -> None:
-    """Cancel an ARQ job and clear related Redis state (CAS on active_job)."""
+    """Ask the worker to stop a job and release the client's active_job (CAS).
+
+    The flag outlives any wait in the queue. ARQ's own abort is not used: it would
+    cancel the coroutine but leave the pipeline thread running on the GPU.
+    """
     try:
-        await redis_conn.setex(f"job:{job_id}:cancel", 3600, "1")
+        await redis_conn.setex(f"job:{job_id}:cancel", ACTIVE_JOB_TTL_SEC, "1")
 
         if client_id is None:
             client_id = parse_client_id_from_job_id(job_id)
@@ -146,8 +147,6 @@ async def cancel_job(
         if client_id and client_id != "unknown":
             await clear_active_job_if_match(redis_conn, client_id, job_id)
 
-        job = Job(job_id, pool)
-        await job.abort()
-        logger.info("Background cancellation completed for %s", job_id)
+        logger.info("Cancellation requested for %s", job_id)
     except Exception as e:
         logger.error("Failed to cancel job %s: %s", job_id, e)

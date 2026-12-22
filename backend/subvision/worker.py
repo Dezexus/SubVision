@@ -4,7 +4,7 @@ import json
 import time
 import os
 import tempfile
-from typing import Dict, Any
+from typing import Any, Awaitable, Callable, Dict
 import redis.asyncio as aioredis
 import redis
 from arq.connections import RedisSettings
@@ -16,7 +16,6 @@ from subvision.core.storage import storage_manager
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.jobs import (
     clear_active_job_if_match,
-    parse_client_id_from_job_id,
     touch_active_job,
 )
 from subvision.processing.pipeline import run_ocr_pipeline
@@ -156,89 +155,67 @@ class StorageAdapter:
         return await storage_manager.copy_to(src, key)
 
 
-async def process_ocr_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
+async def _run_job(
+    ctx: Dict[str, Any],
+    config: Dict[str, Any],
+    body: Callable[[TaskReporter, RedisCancellationToken], Awaitable[Dict[str, Any]]],
+) -> None:
+    """Run a job body and always report its end. ``body`` returns the fields of a successful finish event."""
     client_id = config["client_id"]
-    filename = config["filename"]
-    safe_filename = os.path.basename(filename)
+    safe_filename = os.path.basename(config["filename"])
     job_id = ctx.get("job_id", "unknown")
     redis_conn: aioredis.Redis = ctx["redis"]
-    loop = asyncio.get_running_loop()
 
-    bus = RedisEventBus(redis_conn, client_id, job_id, loop)
+    bus = RedisEventBus(redis_conn, client_id, job_id, asyncio.get_running_loop())
     cancellation = RedisCancellationToken(job_id)
-    reporter = TaskReporter(bus, cancellation)
 
+    # The finish event goes out before active_job is cleared: the other way round a client
+    # asking for its status in between would see neither a job nor a result.
     try:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            local_video_path = os.path.join(tmpdir, safe_filename)
-            reporter.log("Downloading video from storage...")
-
-            dl_ok = await storage_manager.copy_from(safe_filename, local_video_path)
-            if not dl_ok:
-                await bus.publish_async({"type": "finish", "success": False, "error": "Source video file is no longer available. It may have been deleted."})
-                return
-
-            items = await asyncio.to_thread(run_ocr_pipeline, local_video_path, config, reporter, cancellation)
-
-            if cancellation.is_cancelled_sync():
-                logging.info("OCR task %s cancelled by user.", job_id)
-                await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
-                return
-
-            if items is not None:
-                await bus.publish_async({"type": "finish", "success": True, "subtitles": items})
-            else:
-                raise RuntimeError("OCR pipeline execution failed.")
-    except asyncio.CancelledError:
-        logging.info("ARQ successfully aborted the main task wrapper for %s.", job_id)
-        await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
-    except TaskCancelledError:
-        logging.info("OCR task %s cancelled by user.", job_id)
+        result = await body(TaskReporter(bus, cancellation), cancellation)
+        await bus.publish_async({"type": "finish", "success": True, **result})
+    except (asyncio.CancelledError, TaskCancelledError):
+        logging.info("Job %s cancelled.", job_id)
         await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
     except Exception as e:
-        logging.error(f"Pipeline crashed: {e}")
+        logging.exception("Job %s failed", job_id)
+        await bus.publish_async({"type": "finish", "success": False, "error": f"Task Failed: {e}"})
         raise
     finally:
         await redis_conn.srem(f"pending_jobs:{safe_filename}", job_id)
+        await clear_active_job_if_match(redis_conn, client_id, job_id)
+
+
+async def process_ocr_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
+    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+        safe_filename = os.path.basename(config["filename"])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            local_video_path = os.path.join(tmpdir, safe_filename)
+            reporter.log("Downloading video from storage...")
+            if not await storage_manager.copy_from(safe_filename, local_video_path):
+                raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
+
+            items = await asyncio.to_thread(run_ocr_pipeline, local_video_path, config, reporter, cancellation)
+            # The pipeline returns None only when it was cancelled.
+            if items is None or cancellation.is_cancelled_sync():
+                raise TaskCancelledError("Job cancelled by user.")
+            return {"subtitles": items}
+
+    await _run_job(ctx, config, body)
 
 
 async def render_blur_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
-    client_id = config["client_id"]
-    job_id = ctx.get("job_id", "unknown")
-    redis_conn: aioredis.Redis = ctx["redis"]
-    loop = asyncio.get_running_loop()
+    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+        task_config = RenderTaskConfig(**config)
+        if not task_config.original_filename:
+            raw = await ctx["redis"].get(f"original_name:{os.path.basename(task_config.filename)}")
+            if raw:
+                task_config = task_config.model_copy(update={"original_filename": raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)})
 
-    bus = RedisEventBus(redis_conn, client_id, job_id, loop)
-    cancellation = RedisCancellationToken(job_id)
-    reporter = TaskReporter(bus, cancellation)
-    storage = StorageAdapter()
+        output_filename = await render_blur_pipeline(task_config, StorageAdapter(), reporter, cancellation)
+        return {"download_url": f"/api/video/download/{output_filename}", "download_filename": output_filename}
 
-    task_config = RenderTaskConfig(**config)
-    safe_filename = os.path.basename(task_config.filename)
-
-    if not task_config.original_filename:
-        raw = await redis_conn.get(f"original_name:{safe_filename}")
-        if raw:
-            task_config = task_config.model_copy(
-                update={"original_filename": raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)}
-            )
-
-    try:
-        output_filename = await render_blur_pipeline(task_config, storage, reporter, cancellation)
-
-        await bus.publish_async(
-            {
-                "type": "finish",
-                "success": True,
-                "download_url": f"/api/video/download/{output_filename}",
-                "download_filename": output_filename,
-            }
-        )
-    except (asyncio.CancelledError, TaskCancelledError):
-        logging.info("Render task %s cancelled by user.", job_id)
-        await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
-    finally:
-        await redis_conn.srem(f"pending_jobs:{safe_filename}", job_id)
+    await _run_job(ctx, config, body)
 
 
 async def startup(ctx: Dict[str, Any]) -> None:
@@ -257,36 +234,12 @@ async def shutdown(ctx: Dict[str, Any]) -> None:
     logging.info("Worker shutting down...")
 
 
-async def on_job_end_handler(ctx: Dict[str, Any], job_id: str, result: Any, exc: Exception) -> None:
-    redis_conn: aioredis.Redis = ctx["redis"]
-    client_id = parse_client_id_from_job_id(job_id)
-
-    if client_id != "unknown":
-        try:
-            await clear_active_job_if_match(redis_conn, client_id, job_id)
-        except Exception as e:
-            logging.error(f"Failed to clear active job for {client_id}: {e}")
-
-    if exc is not None:
-        is_cancelled = "cancel" in str(exc).lower() or isinstance(exc, (TaskCancelledError, asyncio.CancelledError))
-        if is_cancelled:
-            logging.info("Job %s cancelled.", job_id)
-        else:
-            logging.error("Job %s ended with exception: %s", job_id, exc)
-        try:
-            error_message = "Task Cancelled" if is_cancelled else f"Task Failed: {str(exc)}"
-
-            bus = RedisEventBus(redis_conn, client_id, job_id, asyncio.get_event_loop())
-            await bus.publish_async({"type": "finish", "success": False, "error": error_message})
-        except Exception as e:
-            logging.error(f"Failed to publish error state for {job_id}: {e}")
-
-
 class WorkerSettings:
     functions = [process_ocr_task, render_blur_task]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     on_startup = startup
     on_shutdown = shutdown
-    after_job_ends = on_job_end_handler
     max_jobs = 1
     job_timeout = 86400
+    # Refreshes the key that `arq --check`, the container healthcheck, looks for.
+    health_check_interval = 60

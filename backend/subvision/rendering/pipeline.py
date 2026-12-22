@@ -136,7 +136,9 @@ async def render_blur_pipeline(
         track_effects = task_config.build_track_effects()
         effects: List[Effect] = [effect for effect, _ in track_effects]
         for effect, track_subtitles in track_effects:
-            await effect.prepare(
+            # In a thread: it decodes frames, and the event loop has to keep the worker's heartbeat going.
+            await asyncio.to_thread(
+                effect.prepare,
                 subtitles=[timeline.to_nominal(sub) for sub in track_subtitles],
                 width=width,
                 height=height,
