@@ -32,7 +32,7 @@ docker compose up --build
 ```
 
 - Typecheck with `npx tsc -b`, not `tsc --noEmit`. The root `tsconfig.json` only holds project references, so `--noEmit` checks zero files.
-- Settings read `.env` from the working directory, so the repo-root `.env` is not loaded when running from `backend/`. Outside Docker, set `REDIS_URL=redis://localhost:6379/0`; the default host `redis` only resolves inside Compose.
+- Settings read `.env` from the working directory, so the repo-root `.env` is not loaded when running from `backend/`. Compose reads the root `.env` but passes on only the variables named in `docker-compose.yml`. Outside Docker, set `REDIS_URL=redis://localhost:6379/0`; the default host `redis` only resolves inside Compose.
 - Both images share the `python-base` stage (Debian, system ffmpeg with NVENC, the `uv.lock` environment in `/opt/venv`); the worker adds Paddle through the `worker` extra. Nothing is compiled. Compose mounts `./backend` into both `api` and `worker`, so Python changes only need a container restart.
 - The worker image targets CUDA 12.9 and has to support RTX 50xx (`sm_120`). Paddle and any `nvidia-*-cu12` wheels must stay on CUDA 12.8 or newer, or kernels fail with `no kernel image is available`; the build asserts this in `backend/docker_check.py`. Paddle's errors do not raise, so a mismatch shows up as slow or wrong OCR, not a crash.
 - OpenCV is the CPU `opencv-contrib-python`, not the headless build: PaddleX requires it by that name, and two OpenCV wheels would overwrite each other in `cv2/`.

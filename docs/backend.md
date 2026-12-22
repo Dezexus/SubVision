@@ -18,9 +18,7 @@
 Скопируйте [`.env.example`](../.env.example) в `.env`:
 
 ```env
-PADDLE_GPU_MEMORY_FRACTION=0.35
 SHM_SIZE=2gb
-MAX_UPLOAD_SIZE=4294967296
 ```
 
 - Лимит загрузки видео: **4 GB** (nginx + backend синхронизированы)
@@ -77,14 +75,19 @@ uv run ruff format subvision tests
 
 | Переменная | Default | Описание |
 |------------|---------|----------|
-| `REDIS_URL` | `redis://redis:6379/0` | Valkey/Redis |
 | `LOG_LEVEL` | `INFO` | Уровень логов |
-| `MAX_UPLOAD_SIZE` | 4 GB | Лимит размера файла |
-| `PADDLE_GPU_MEMORY_FRACTION` | `0.35` | Доля VRAM для Paddle |
 | `SHM_SIZE` | `2gb` | Shared memory worker-контейнера |
 | `MEDIA_DIR` | `./media` | Папка с видео на ПК. Файлы из неё открываются без загрузки через браузер; папка подключается только для чтения |
 | `BIND_ADDRESS` | `127.0.0.1` | Адрес интерфейса. `0.0.0.0` открывает его всей сети **без пароля** |
 | `FILE_RETENTION_DAYS` | `7` | Через сколько дней без использования удаляются исходники и готовые видео; `0` — никогда |
+
+Эти переменные Compose берёт из `.env` в корне репозитория. Без Docker бэкенд читает `backend/.env`, и там действуют ещё три:
+
+| Переменная | Default | Описание |
+|------------|---------|----------|
+| `REDIS_URL` | `redis://redis:6379/0` | Valkey/Redis. Вне Docker: `redis://localhost:6379/0` |
+| `MAX_UPLOAD_SIZE` | 4 GB | Лимит размера файла. В Docker тот же лимит задан ещё и в `nginx.conf` |
+| `ALLOWED_ORIGINS` | `http://localhost:7860,…` | Адреса, которым разрешён CORS |
 
 ## Результат рендера
 

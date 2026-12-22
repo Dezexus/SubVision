@@ -20,8 +20,6 @@ class Settings(BaseSettings):
     frame_cache_size: int = 50
     blur_cache_size: int = 30
 
-    paddle_gpu_memory_fraction: float = 0.35
-
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -32,9 +30,3 @@ class Settings(BaseSettings):
 
 settings = Settings()
 os.makedirs(settings.cache_dir, exist_ok=True)
-
-# Paddle reads this env var at import time in the worker process.
-os.environ.setdefault(
-    "FLAGS_fraction_of_gpu_memory_to_use",
-    str(settings.paddle_gpu_memory_fraction),
-)
