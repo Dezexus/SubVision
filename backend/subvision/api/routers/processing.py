@@ -12,7 +12,7 @@ from subvision.api.schemas import FindRegionConfig, ProcessConfig, RenderConfig,
 from subvision.api.dependencies import get_video_path
 from subvision.core.storage import storage_manager
 from subvision.core.utils import validate_filename
-from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, clear_active_job_if_match, set_active_job
+from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, JOB_META_TTL_SEC, cancel_job, clear_active_job_if_match, job_status_key, pending_jobs_key, set_active_job
 from subvision.core.queue import enqueue_job
 from subvision.rendering.blur_preview import PreviewCue, generate_blur_preview
 from subvision.processing.subtitle_parser import parse_srt
@@ -24,18 +24,17 @@ router = APIRouter()
 
 async def _register_active_job(redis_conn, client_id: str, job_id: str, filename: str) -> None:
     """Mark job active, store meta, cancel any previous active job for this client."""
-    safe_filename = validate_filename(filename)
-    pending_key = f"pending_jobs:{safe_filename}"
+    pending_key = pending_jobs_key(filename)
     await redis_conn.sadd(pending_key, job_id)
     # A job lost in a worker crash must not protect its file from cleanup forever.
     await redis_conn.expire(pending_key, ACTIVE_JOB_TTL_SEC)
-    await asyncio.to_thread(storage_manager.touch, safe_filename)
-    previous = await set_active_job(redis_conn, client_id, job_id, safe_filename)
+    await asyncio.to_thread(storage_manager.touch, filename)
+    previous = await set_active_job(redis_conn, client_id, job_id, filename)
     seed = json.dumps(
         {"type": "progress", "current": 0, "total": 0, "eta": "...", "job_id": job_id},
         default=str,
     )
-    await redis_conn.setex(f"job_status:{job_id}", 86400, seed)
+    await redis_conn.setex(job_status_key(job_id), JOB_META_TTL_SEC, seed)
     if previous:
         logger.info("Replacing active job %s with %s for client %s", previous, job_id, client_id)
         await cancel_job(redis_conn, previous, client_id)
@@ -50,7 +49,7 @@ async def _start_job(request: Request, kind: str, task: str, config: BaseModel) 
         await enqueue_job(redis_conn, task, job_id, config.model_dump(mode="json"))
     except Exception:
         await clear_active_job_if_match(redis_conn, config.client_id, job_id)
-        await redis_conn.srem(f"pending_jobs:{config.filename}", job_id)
+        await redis_conn.srem(pending_jobs_key(config.filename), job_id)
         raise
     return {"status": "queued", "job_id": job_id}
 

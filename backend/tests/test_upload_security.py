@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from subvision import main
+from subvision.core import cleanup
 from subvision.core.config import settings
 from subvision.core.storage import StorageManager
 
@@ -74,11 +75,11 @@ async def test_retention_spares_recent_busy_and_hidden_files(upload_dir, monkeyp
 
     redis = AsyncMock()
     redis.exists = AsyncMock(side_effect=lambda key: int(key == "pending_jobs:busy.mp4"))
-    monkeypatch.setattr(main, "storage_manager", storage)
+    monkeypatch.setattr(cleanup, "storage_manager", storage)
 
     monkeypatch.setattr(settings, "file_retention_days", 0)
-    assert await main.remove_expired_files(redis) == []
+    assert await cleanup.remove_expired_files(redis) == []
     monkeypatch.setattr(settings, "file_retention_days", 7)
-    assert await main.remove_expired_files(redis) == ["old.mp4"]
+    assert await cleanup.remove_expired_files(redis) == ["old.mp4"]
     assert sorted(os.listdir(upload_dir)) == [".gitkeep", ".temp", "busy.mp4", "new.mp4", "reused.mp4"]
     assert os.listdir(os.path.join(upload_dir, ".temp")) == ["part.mp4"]

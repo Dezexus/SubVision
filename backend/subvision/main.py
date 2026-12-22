@@ -1,9 +1,6 @@
 import asyncio
 import json
 import logging
-import time
-import shutil
-from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -15,52 +12,15 @@ import redis.asyncio as aioredis
 
 from subvision.api.routers import video, processing, session
 from subvision.api.schemas import WebSocketMessage
+from subvision.core.cleanup import cleanup_loop
 from subvision.core.config import settings
 from subvision.core.logging_config import setup_logging
-from subvision.core.storage import storage_manager
+from subvision.core.jobs import events_channel
 from subvision.core.utils import InvalidFilenameError
 
 setup_logging(settings.log_level)
 
 logger = logging.getLogger(__name__)
-
-
-async def remove_expired_files(redis_conn: aioredis.Redis) -> list[str]:
-    """Delete uploads and renders unused for FILE_RETENTION_DAYS, sparing files of queued or running jobs."""
-    if settings.file_retention_days <= 0:
-        return []
-    removed = []
-    for name in await asyncio.to_thread(storage_manager.list_expired, settings.file_retention_days * 86400):
-        if await redis_conn.exists(f"pending_jobs:{name}"):
-            continue
-        if await storage_manager.delete_file(name):
-            removed.append(name)
-    if removed:
-        logger.info("Retention removed %d file(s): %s", len(removed), ", ".join(removed))
-    return removed
-
-
-async def cleanup_loop(redis_conn: aioredis.Redis) -> None:
-    """Hourly cleanup of stale partial uploads and of stored files past their retention."""
-    while True:
-        try:
-            temp_root = Path(settings.cache_dir) / ".temp"
-            if temp_root.exists():
-                now = time.time()
-                for entry in temp_root.iterdir():
-                    try:
-                        mtime = entry.stat().st_mtime
-                        if now - mtime > 86400:
-                            if entry.is_dir():
-                                shutil.rmtree(entry, ignore_errors=True)
-                            elif entry.is_file():
-                                entry.unlink(missing_ok=True)
-                    except OSError as e:
-                        logger.debug("Cleanup skip for %s: %s", entry, e)
-            await remove_expired_files(redis_conn)
-        except Exception as e:
-            logger.error("Cleanup loop error: %s", e)
-        await asyncio.sleep(3600)
 
 
 @asynccontextmanager
@@ -97,7 +57,7 @@ app.include_router(video.router, prefix="/api/video", tags=["Video"])
 app.include_router(processing.router, prefix="/api/process", tags=["Processing"])
 app.include_router(session.router, prefix="/api/session", tags=["Session"])
 
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+app.mount("/uploads", StaticFiles(directory=settings.cache_dir), name="uploads")
 
 
 @app.get("/health")
@@ -122,7 +82,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str) -> None:
     ping_task = None
     try:
         pubsub = redis_client.pubsub()
-        await pubsub.subscribe(f"ws_{client_id}")
+        await pubsub.subscribe(events_channel(client_id))
 
         async def redis_reader():
             while True:
@@ -173,7 +133,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str) -> None:
             reader_task.cancel()
         if pubsub:
             try:
-                await pubsub.unsubscribe(f"ws_{client_id}")
+                await pubsub.unsubscribe(events_channel(client_id))
                 await pubsub.close()
             except Exception as e:
                 logger.debug("PubSub cleanup failed for %s: %s", client_id, e)

@@ -6,7 +6,7 @@ SubVision detects, extracts, and removes hardcoded subtitles from video: PaddleO
 
 ## Commands
 
-Run backend commands from `backend/`. `StaticFiles(directory="uploads")` and `cache_dir` are relative to the working directory.
+Run backend commands from `backend/`. `cache_dir` (`uploads`) is relative to the working directory.
 
 ```bash
 # Backend
@@ -86,7 +86,9 @@ To add a job kind, update `TASKS` in `worker.py`, `job_kind`, and `bindActiveJob
 
 Jobs read the source in place (`StorageManager.source_path`) and write into `work_dir()`, inside `uploads/.temp`. `publish` is a rename on the same volume, so an unfinished render is never visible.
 
-Client-supplied names pass `validate_filename`, which rejects paths with HTTP 400, and `StorageManager` refuses to leave its directory. `cleanup_loop` deletes files unused for `FILE_RETENTION_DAYS`, except those with a `pending_jobs:{file}` key; starting a job refreshes a file's age.
+The names of Redis keys and their lifetimes are in `core/jobs.py`.
+
+Client-supplied names pass `validate_filename`, which rejects paths with HTTP 400, and `StorageManager` refuses to leave its directory. `cleanup_loop` (`core/cleanup.py`) deletes files unused for `FILE_RETENTION_DAYS`, except those with a `pending_jobs:{file}` key; starting a job refreshes a file's age.
 
 ### Frontend
 

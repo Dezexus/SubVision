@@ -86,20 +86,19 @@ async def render_blur_pipeline(
     cancellation: CancellationToken,
 ) -> str:
     filename = task_config.filename
-    safe_filename = os.path.basename(filename)
-    ext = os.path.splitext(safe_filename)[1] or ".mp4"
+    ext = os.path.splitext(filename)[1] or ".mp4"
     if ext.lower() == ".webm":
         # WebM does not allow H.264, which the writer produces.
         ext = ".mkv"
-    stem = export_stem(task_config.original_filename, safe_filename)
+    stem = export_stem(task_config.original_filename, filename)
 
     overall_start = time.time()
 
     await asyncio.to_thread(release_paddle_gpu_memory)
 
-    video_path = storage.source_path(safe_filename)
+    video_path = storage.source_path(filename)
     if video_path is None:
-        raise FileNotFoundError(f"Source video file '{safe_filename}' not found in storage.")
+        raise FileNotFoundError(f"Source video file '{filename}' not found in storage.")
 
     with storage.work_dir() as tmpdir:
         if cancellation.is_cancelled_sync():

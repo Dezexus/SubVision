@@ -3,7 +3,6 @@ import logging
 import json
 import signal
 import time
-import os
 from typing import Any
 from collections.abc import Awaitable, Callable
 import redis.asyncio as aioredis
@@ -16,8 +15,13 @@ from subvision.core.storage import storage_manager
 from subvision.core.exceptions import TaskCancelledError
 from subvision.core.jobs import (
     JOB_META_TTL_SEC,
+    cancel_key,
     clear_active_job_if_match,
+    events_channel,
     extend_active_job,
+    job_status_key,
+    last_state_key,
+    pending_jobs_key,
 )
 from subvision.core.queue import (
     WORKER_ALIVE_TTL_SEC,
@@ -72,12 +76,12 @@ class RedisEventBus:
                 self._finished = msg_type == "finish"
                 pipe = self._redis.pipeline()
                 if msg_type in ("progress", "finish"):
-                    pipe.setex(f"job_status:{self._job_id}", JOB_META_TTL_SEC, payload_str)
+                    pipe.setex(job_status_key(self._job_id), JOB_META_TTL_SEC, payload_str)
                 if msg_type == "progress":
                     extend_active_job(pipe, self._client_id, self._job_id)
                 elif msg_type == "finish":
-                    pipe.setex(f"client_last_state:{self._client_id}", JOB_META_TTL_SEC, payload_str)
-                pipe.publish(f"ws_{self._client_id}", payload_str)
+                    pipe.setex(last_state_key(self._client_id), JOB_META_TTL_SEC, payload_str)
+                pipe.publish(events_channel(self._client_id), payload_str)
                 await pipe.execute()
             except Exception as e:
                 logger.error("Failed to publish an event: %s", e)
@@ -100,7 +104,7 @@ class RedisCancellationToken:
         now = time.time()
         if now - self._last_check > 1.0:
             try:
-                self._cached_result = bool(self._sync_redis.exists(f"job:{self._job_id}:cancel"))
+                self._cached_result = bool(self._sync_redis.exists(cancel_key(self._job_id)))
             except Exception as e:
                 logger.error("Cancel check failed for %s: %s", self._job_id, e)
                 self._cached_result = False
@@ -149,7 +153,6 @@ async def _run_job(
 ) -> None:
     """Run a job body and always report its end. ``body`` returns the fields of a successful finish event."""
     client_id = config["client_id"]
-    safe_filename = os.path.basename(config["filename"])
     job_id = ctx.get("job_id", "unknown")
     redis_conn: aioredis.Redis = ctx["redis"]
 
@@ -165,7 +168,7 @@ async def _run_job(
         logger.info("Job %s cancelled.", job_id)
         await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
     except Exception as e:
-        if await redis_conn.exists(f"job:{job_id}:cancel"):
+        if await redis_conn.exists(cancel_key(job_id)):
             # Deleting a video cancels its jobs, and they may miss the file before they see the flag.
             logger.info("Job %s cancelled: %s", job_id, e)
             await bus.publish_async({"type": "finish", "success": False, "error": "Task Cancelled"})
@@ -174,7 +177,7 @@ async def _run_job(
         await bus.publish_async({"type": "finish", "success": False, "error": f"Task Failed: {e}"})
         raise
     finally:
-        await redis_conn.srem(f"pending_jobs:{safe_filename}", job_id)
+        await redis_conn.srem(pending_jobs_key(config["filename"]), job_id)
         await clear_active_job_if_match(redis_conn, client_id, job_id)
 
 
@@ -183,7 +186,7 @@ async def process_ocr_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
         # Before loading the model: the job may have been cancelled while it waited in the queue.
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("Job cancelled by user.")
-        video_path = storage_manager.source_path(os.path.basename(config["filename"]))
+        video_path = storage_manager.source_path(config["filename"])
         if video_path is None:
             raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
 
@@ -200,7 +203,7 @@ async def find_region_task(ctx: dict[str, Any], config: dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> dict[str, Any]:
         if cancellation.is_cancelled_sync():
             raise TaskCancelledError("Job cancelled by user.")
-        video_path = storage_manager.source_path(os.path.basename(config["filename"]))
+        video_path = storage_manager.source_path(config["filename"])
         if video_path is None:
             raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
         found = await asyncio.to_thread(run_region_finder, video_path, config, reporter, cancellation)
@@ -236,7 +239,7 @@ async def report_interrupted_jobs(redis_conn: aioredis.Redis) -> None:
     """Tell clients about jobs that died with the previous worker, instead of leaving them waiting."""
     for job in await interrupted_jobs(redis_conn):
         logger.warning("Job %s was interrupted by a worker stop.", job.job_id)
-        status = await redis_conn.get(f"job_status:{job.job_id}")
+        status = await redis_conn.get(job_status_key(job.job_id))
         # The worker may have died after the finish event: that result stands.
         if not status or json.loads(status).get("type") != "finish":
 
@@ -247,7 +250,7 @@ async def report_interrupted_jobs(redis_conn: aioredis.Redis) -> None:
 
             await _run_safely(_run_job({"job_id": job.job_id, "redis": redis_conn}, job.config, body))
         else:
-            await redis_conn.srem(f"pending_jobs:{os.path.basename(job.config['filename'])}", job.job_id)
+            await redis_conn.srem(pending_jobs_key(job.config["filename"]), job.job_id)
             await clear_active_job_if_match(redis_conn, job.config["client_id"], job.job_id)
         await finish_job(redis_conn, job)
 
@@ -267,7 +270,7 @@ async def _run_until_stop(redis_conn: aioredis.Redis, job: QueuedJob, stop: asyn
     await asyncio.wait({running, stopping}, return_when=asyncio.FIRST_COMPLETED)
     if stopping.done() and not running.done():
         # Cancelling the coroutine would leave the pipeline thread running.
-        await redis_conn.setex(f"job:{job.job_id}:cancel", JOB_META_TTL_SEC, "1")
+        await redis_conn.setex(cancel_key(job.job_id), JOB_META_TTL_SEC, "1")
     stopping.cancel()
     await running
 

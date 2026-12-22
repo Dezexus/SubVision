@@ -1,4 +1,3 @@
-import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from subvision.core.constants import DEFAULT_CHUNK_SIZE, MAX_UPLOAD_SIZE
 
@@ -7,6 +6,7 @@ class Settings(BaseSettings):
     """Application configuration settings."""
 
     allowed_origins: str = "http://localhost:7860,http://127.0.0.1:7860"
+    # Uploads and renders. nginx serves the same folder in Docker, so change both.
     cache_dir: str = "uploads"
     redis_url: str = "redis://redis:6379/0"
     log_level: str = "INFO"
@@ -26,4 +26,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-os.makedirs(settings.cache_dir, exist_ok=True)

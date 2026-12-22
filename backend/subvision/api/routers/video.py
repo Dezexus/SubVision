@@ -13,7 +13,7 @@ from subvision.api.schemas import LibraryListing, LibraryOpenRequest, VideoMetad
 from subvision.api.dependencies import get_video_path
 from subvision.core.storage import storage_manager
 from subvision.core.config import settings
-from subvision.core.jobs import cancel_job
+from subvision.core.jobs import UPLOAD_SESSION_TTL_SEC, cancel_job, pending_jobs_key, upload_session_key
 from subvision.core.library import list_library, resolve_library_path
 from subvision.core.utils import validate_filename
 from subvision.core.constants import ALLOWED_VIDEO_EXTENSIONS
@@ -41,7 +41,7 @@ async def init_upload(req: UploadInitRequest, request: Request) -> dict[str, Any
     if ext not in ALLOWED_VIDEO_EXTENSIONS:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=f"Extension not allowed. Supported: {', '.join(ALLOWED_VIDEO_EXTENSIONS)}")
     safe_filename = f"{uuid.uuid4().hex}{ext}"
-    await request.app.state.redis.setex(f"session:{safe_filename}", 86400, req.filename)
+    await request.app.state.redis.setex(upload_session_key(safe_filename), UPLOAD_SESSION_TTL_SEC, req.filename)
     upload_id = safe_filename
     return {"upload_id": upload_id, "storage_filename": safe_filename}
 
@@ -49,7 +49,7 @@ async def init_upload(req: UploadInitRequest, request: Request) -> dict[str, Any
 @router.post("/upload/chunk")
 async def upload_local_chunk(request: Request, upload_id: str = Form(...), part_number: int = Form(...), file: UploadFile = File(...)) -> dict[str, Any]:
     validate_filename(upload_id)
-    if not await request.app.state.redis.exists(f"session:{upload_id}"):
+    if not await request.app.state.redis.exists(upload_session_key(upload_id)):
         raise HTTPException(status_code=404, detail="Unknown or finished upload.")
     if part_number < 1:
         raise HTTPException(status_code=400, detail="part_number starts at 1.")
@@ -67,9 +67,9 @@ async def upload_local_chunk(request: Request, upload_id: str = Form(...), part_
 async def complete_upload(req: UploadCompleteRequest, request: Request) -> VideoMetadata:
     safe_filename = validate_filename(req.filename)
     redis_conn = request.app.state.redis
-    orig_bytes = await redis_conn.get(f"session:{safe_filename}")
+    orig_bytes = await redis_conn.get(upload_session_key(safe_filename))
     original_name = orig_bytes.decode("utf-8") if orig_bytes else safe_filename
-    await redis_conn.delete(f"session:{safe_filename}")
+    await redis_conn.delete(upload_session_key(safe_filename))
 
     success = await storage_manager.complete_local_upload(safe_filename)
     if not success:
@@ -137,11 +137,11 @@ async def open_library_video(req: LibraryOpenRequest) -> VideoMetadata:
 async def delete_video(filename: str, request: Request):
     safe_filename = validate_filename(filename)
     redis_conn = request.app.state.redis
-    pending_jobs_key = f"pending_jobs:{safe_filename}"
-    job_ids = await redis_conn.smembers(pending_jobs_key)
+    pending_key = pending_jobs_key(safe_filename)
+    job_ids = await redis_conn.smembers(pending_key)
     for job_id in job_ids:
         await cancel_job(redis_conn, job_id.decode())
-    await redis_conn.delete(pending_jobs_key)
+    await redis_conn.delete(pending_key)
 
     success = await storage_manager.delete_file(safe_filename)
     if not success:
@@ -161,8 +161,8 @@ def _download_media_type(filename: str) -> str:
 @router.get("/download/{filename}")
 async def download_file(filename: str):
     safe_filename = validate_filename(filename)
-    file_path = os.path.join(settings.cache_dir, safe_filename)
-    if not os.path.exists(file_path):
+    file_path = storage_manager.source_path(safe_filename)
+    if file_path is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found in storage.")
     media_type = _download_media_type(safe_filename)
     return FileResponse(
@@ -174,8 +174,7 @@ async def download_file(filename: str):
 
 @router.get("/frame/{filename}/{frame_index}")
 async def get_frame(filename: str, frame_index: int):
-    safe_filename = validate_filename(filename)
-    video_path = get_video_path(safe_filename)
+    video_path = get_video_path(filename)
     found = await asyncio.to_thread(extract_frame_cv2, video_path, frame_index)
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Frame not found")
