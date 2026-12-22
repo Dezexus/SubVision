@@ -28,7 +28,7 @@ export const processApi = {
     filename: string;
     frame_index: number;
     /** Cues on screen, each with its own track settings. */
-    cues: { text: string; blur_settings: BlurSettings }[];
+    cues: { text: string; blur_settings: BlurSettings; start: number; end: number; nearby: [number, number][] }[];
   }, signal?: AbortSignal) => {
     const response = await axios.post(`${API_URL}/process/preview_blur`, config, {
       responseType: 'blob',

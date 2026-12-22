@@ -11,7 +11,14 @@ const blurCache = new Map<string, string>();
 interface PreviewCue {
   text: string;
   settings: BlurSettings;
+  start: number;
+  end: number;
+  /** Times of the track's other cues close by: the server looks for a frame without text between them. */
+  nearby: [number, number][];
 }
+
+/** How far around a cue the server may look for such a frame, in seconds, with a margin. */
+const NEARBY_SEC = 2;
 
 /** Preview of the current frame. The server draws it with the code of the render, so both look the same. */
 export const useBlurPreview = (
@@ -32,7 +39,15 @@ export const useBlurPreview = (
     () => JSON.stringify(
       subtitles
         .filter((s) => time >= s.start && time <= s.end && s.text?.trim())
-        .map((s): PreviewCue => ({ text: s.text.trim(), settings: settingsForTrack(trackState, trackOf(s)) })),
+        .map((s): PreviewCue => ({
+          text: s.text.trim(),
+          settings: settingsForTrack(trackState, trackOf(s)),
+          start: s.start,
+          end: s.end,
+          nearby: subtitles
+            .filter((o) => o !== s && trackOf(o) === trackOf(s) && o.text?.trim() && o.end > s.start - NEARBY_SEC && o.start < s.end + NEARBY_SEC)
+            .map((o): [number, number] => [o.start, o.end]),
+        })),
     ),
     [subtitles, time, trackState],
   );
@@ -78,7 +93,7 @@ export const useBlurPreview = (
         const url = await api.getBlurPreview({
           filename: metadata.filename,
           frame_index: currentFrameIndex,
-          cues: cues.map((c) => ({ text: c.text, blur_settings: c.settings })),
+          cues: cues.map(({ settings, ...cue }) => ({ ...cue, blur_settings: settings })),
         }, abortController.signal);
 
         if (isActive) {

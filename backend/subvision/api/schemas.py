@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional
+from typing import Tuple, List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from subvision.domain.models import BlurSettings, LibraryFile
 
@@ -61,6 +61,11 @@ class RenderConfig(BaseModel):
 class PreviewCue(BaseModel):
     text: str
     blur_settings: BlurSettings
+    # Times in seconds. With them the preview builds the same text mask as the render.
+    start: Optional[float] = None
+    end: Optional[float] = None
+    # [start, end] of the same track's other cues close to this one.
+    nearby: List[Tuple[float, float]] = Field(default_factory=list, max_length=32)
 
 
 class BlurPreviewConfig(BaseModel):
@@ -73,4 +78,3 @@ class BlurPreviewConfig(BaseModel):
 class WebSocketMessage(BaseModel):
     type: str
     payload: Optional[Dict[str, Any]] = None
-

@@ -7,7 +7,7 @@ Clean TELEA fill is best-effort; band-limited blur is the reliability floor.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -25,6 +25,14 @@ _FILL_SCALE = 4
 # Noise below this many 8-bit levels is not visible, and above the limit it is texture, not grain.
 _GRAIN_MIN = 0.7
 _GRAIN_MAX = 8.0
+
+# Thresholds of the text mask, for an edge and for a stroke against its surroundings, in
+# 8-bit levels: the lowest ones, and the highest that noise may raise them to.
+_EDGE_LEVELS = (25.0, 90.0)
+_STROKE_LEVELS = (12.0, 70.0)
+# Deviations of the noise a threshold has to clear. Below 7 grain gets into the mask and,
+# once the glyphs are closed, fills the zone; above it pale text on a noisy video is lost.
+_LEVELS_PER_NOISE = 7.0
 
 # A pixel that differs less than this from the frame without the cue is background.
 _SAME_LEVEL = 10
@@ -70,6 +78,12 @@ def _background_mask(frame: np.ndarray, clean: np.ndarray, roi: Tuple[int, int, 
     return ~changed[oy : oy + roi[3], ox : ox + roi[2]]
 
 
+def _mask_thresholds(noise: Optional[float]) -> Tuple[float, float]:
+    """Edge and stroke thresholds of the text mask for a noise deviation; None means unknown."""
+    raised = (noise or 0.0) * _LEVELS_PER_NOISE
+    return float(np.clip(raised, *_EDGE_LEVELS)), float(np.clip(raised, *_STROKE_LEVELS))
+
+
 def generate_text_mask(
     frame: np.ndarray,
     roi: Tuple[int, int, int, int],
@@ -78,7 +92,7 @@ def generate_text_mask(
 ) -> np.ndarray:
     """Binary mask for subtitle glyphs + outline inside ROI.
 
-    Core of the original hybrid method (gradient + fixed thresh), plus tophat /
+    Core of the original hybrid method (gradient threshold), plus tophat /
     blackhat so white fills and dark drop-shadows are both covered. Strong dilate
     closes the outline halo.
 
@@ -92,16 +106,17 @@ def generate_text_mask(
     roi_inner = frame[by : by + bh, bx : bx + bw]
     gray = cv2.cvtColor(roi_inner, cv2.COLOR_BGR2GRAY)
 
+    edge_level, stroke_level = _mask_thresholds(_noise_level(frame, roi))
     grad_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
     grad = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, grad_kernel)
-    _, grad_mask = cv2.threshold(grad, 25, 255, cv2.THRESH_BINARY)
+    _, grad_mask = cv2.threshold(grad, edge_level, 255, cv2.THRESH_BINARY)
 
     stroke_k = _odd_kernel_size(max(5, int(font_size_px * 0.5)), min(bw, bh))
     stroke_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (stroke_k, stroke_k))
     blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, stroke_kernel)
     tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, stroke_kernel)
-    _, dark = cv2.threshold(blackhat, 12, 255, cv2.THRESH_BINARY)
-    _, bright = cv2.threshold(tophat, 12, 255, cv2.THRESH_BINARY)
+    _, dark = cv2.threshold(blackhat, stroke_level, 255, cv2.THRESH_BINARY)
+    _, bright = cv2.threshold(tophat, stroke_level, 255, cv2.THRESH_BINARY)
 
     text_mask = cv2.bitwise_or(grad_mask, cv2.bitwise_or(dark, bright))
 
@@ -360,8 +375,11 @@ def _telea_fill(crop: np.ndarray, mask: np.ndarray, radius: int) -> np.ndarray:
     return cv2.resize(filled, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
-def _grain_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> float:
-    """Standard deviation of the grain right above and below the area, in 8-bit levels."""
+def _noise_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> Optional[float]:
+    """Standard deviation of the noise right above and below the area, in 8-bit levels.
+
+    None if the area leaves no room to measure it.
+    """
     x, y, w, h = area
     block = 8
     levels: List[np.ndarray] = []
@@ -375,9 +393,14 @@ def _grain_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> float:
         blocks = noise[: rows * block, : columns * block].reshape(rows, block, columns, block)
         levels.append(np.sqrt((blocks**2).mean(axis=(1, 3))).ravel())
     if not levels:
-        return 0.0
-    # The calmest blocks hold only grain; the others hold edges and texture too.
-    return min(_GRAIN_MAX, float(np.percentile(np.concatenate(levels), 25)))
+        return None
+    # The calmest blocks hold only noise; the others hold edges and texture too.
+    return float(np.percentile(np.concatenate(levels), 25))
+
+
+def _grain_level(frame: np.ndarray, area: Tuple[int, int, int, int]) -> float:
+    """Grain to give back to the replaced pixels of the area."""
+    return min(_GRAIN_MAX, _noise_level(frame, area) or 0.0)
 
 
 def _add_grain(crop: np.ndarray, alpha: np.ndarray, level: float, seed: int) -> np.ndarray:
@@ -484,6 +507,40 @@ def cue_text_mask(
     return roi, np.zeros((roi[3], roi[2]), dtype=np.uint8)
 
 
+def cue_frame_range(cue: Dict[str, Any], fps: float, total_frames: int) -> Tuple[int, int]:
+    """Frames hybrid changes for a cue with nominal times: one extra on each side."""
+    return max(0, int(cue["start"] * fps) - 1), min(total_frames, int(cue["end"] * fps) + 1)
+
+
+def cue_work_area(
+    roi: Tuple[int, int, int, int],
+    font_size_px: int,
+    frames: Tuple[int, int],
+    fps: float,
+    total_frames: int,
+    busy: np.ndarray,
+    read_frame: Callable[[int], Optional[np.ndarray]],
+) -> Tuple[Tuple[int, int, int, int], np.ndarray]:
+    """Region and text mask hybrid uses on every frame of a cue. The render and the preview share it.
+
+    ``busy`` marks the frames where the track shows a cue; ``read_frame`` returns a frame by its number.
+    """
+    start_f, end_f = frames
+    clean_idxs = clean_frame_indexes(start_f, end_f, fps, total_frames, busy)
+    clean_frames = [frame for frame in map(read_frame, clean_idxs) if frame is not None]
+    sample_masks: List[np.ndarray] = []
+    refined_masks: List[np.ndarray] = []
+    # Only the sparse samples are decoded, rather than every frame of the cue.
+    for idx in cue_mask_samples(start_f, end_f):
+        frame = read_frame(idx)
+        if frame is None:
+            continue
+        sample_masks.append(generate_text_mask(frame, roi, font_size_px))
+        if clean_frames:
+            refined_masks.append(generate_text_mask(frame, roi, font_size_px, clean_frames))
+    return cue_text_mask(sample_masks, roi, max(2, int(font_size_px * 0.2)), refined_masks)
+
+
 class InpaintEffect:
     """Hybrid inpaint + band blur. Masks are stabilised per cue; empty mask still blurs."""
 
@@ -507,7 +564,6 @@ class InpaintEffect:
             return
 
         self.frame_inpaint_map.clear()
-        pad = max(2, int(self.font_size_px * 0.2))
         timeline = get_timeline(video_path)
 
         def read_frame(index: int) -> Optional[np.ndarray]:
@@ -518,7 +574,7 @@ class InpaintEffect:
         busy = np.zeros(max(total_frames, 1), dtype=bool)
         for sub in subtitles:
             if sub.get("text", "").strip():
-                busy[max(0, int(sub["start"] * fps) - 1) : max(0, int(sub["end"] * fps) + 1)] = True
+                busy[slice(*cue_frame_range(sub, fps, total_frames))] = True
 
         for sub in subtitles:
             text = sub.get("text", "").strip()
@@ -528,25 +584,10 @@ class InpaintEffect:
             if roi[2] <= 0 or roi[3] <= 0:
                 continue
 
-            start_f = max(0, int(sub["start"] * fps) - 1)
-            end_f = min(total_frames, int(sub["end"] * fps) + 1)
+            start_f, end_f = cue_frame_range(sub, fps, total_frames)
             if end_f <= start_f:
                 continue
-
-            clean_idxs = clean_frame_indexes(start_f, end_f, fps, total_frames, busy)
-            clean_frames = [frame for frame in map(read_frame, clean_idxs) if frame is not None]
-            sample_masks: List[np.ndarray] = []
-            refined_masks: List[np.ndarray] = []
-            # Only the sparse samples are decoded, rather than every frame of the cue.
-            for idx in cue_mask_samples(start_f, end_f):
-                frame = read_frame(idx)
-                if frame is None:
-                    continue
-                sample_masks.append(generate_text_mask(frame, roi, self.font_size_px))
-                if clean_frames:
-                    refined_masks.append(generate_text_mask(frame, roi, self.font_size_px, clean_frames))
-
-            work_roi, work_mask = cue_text_mask(sample_masks, roi, pad, refined_masks)
+            work_roi, work_mask = cue_work_area(roi, self.font_size_px, (start_f, end_f), fps, total_frames, busy, read_frame)
 
             for f_idx in range(start_f, end_f):
                 if f_idx not in self.frame_inpaint_map:

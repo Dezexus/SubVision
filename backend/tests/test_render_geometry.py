@@ -340,3 +340,37 @@ def test_inpaint_effect_compares_a_cue_with_the_frames_around_it(monkeypatch):
     assert 0.15 < (mask > 0).mean() < 0.9
     result = effect.apply(_with_text(_scene()), 40)
     assert np.array_equal(result, effect.apply(_with_text(_scene()), 40))
+
+
+def test_noise_raises_the_mask_thresholds_so_grain_stays_out():
+    noisy = np.clip(np.full((220, 520, 3), 110) + np.random.default_rng(4).normal(0, 6, (220, 520, 1)), 0, 255).astype(np.uint8)
+    assert (generate_text_mask(noisy, ROI, 30) > 0).mean() < 0.1
+    text = cv2.absdiff(_with_text(noisy), noisy).max(axis=2)[80:130, 60:460] > 40
+    assert (generate_text_mask(_with_text(noisy), ROI, 30) > 0)[text].all()
+
+
+def test_preview_builds_the_mask_of_the_render(monkeypatch):
+    from subvision.core.timeline import Timeline
+    from subvision.rendering import blur_preview
+    from subvision.rendering.effects import inpainting
+
+    def extract(_path, index, dar=None):
+        return (_with_text(_scene()) if 20 <= round(index) < 60 else _scene()), 520
+
+    for module in (inpainting, blur_preview):
+        monkeypatch.setattr(module, "extract_frame_cv2", extract)
+        monkeypatch.setattr(module, "get_timeline", lambda _path: Timeline(20.0))
+    monkeypatch.setattr(blur_preview, "get_video_metadata", lambda _path: {"fps": 20.0, "total_frames": 100})
+    monkeypatch.setattr(blur_preview.os.path, "getmtime", lambda _path: 1.0)
+    blur_preview._cue_work_area.cache_clear()
+
+    settings = {**SETTINGS, "mode": "hybrid", "y": 130, "x_offset": -140}
+    effect = inpainting.InpaintEffect(settings)
+    effect.prepare([{"text": "Hello", "start": 1.0, "end": 3.0}], 520, 220, 20.0, 100, "v.mp4")
+    rendered = effect.apply(_with_text(_scene()), 40)
+
+    cue = blur_preview.PreviewCue("Hello", settings, (1.0, 3.0))
+    assert np.array_equal(blur_preview.generate_blur_preview("v.mp4", 40, [cue]), rendered)
+    # A frame alone gives another mask: the background details stay in it.
+    alone = blur_preview.generate_blur_preview("v.mp4", 40, [blur_preview.PreviewCue("Hello", settings)])
+    assert not np.array_equal(alone, rendered)

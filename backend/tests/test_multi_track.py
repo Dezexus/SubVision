@@ -143,7 +143,7 @@ def test_blur_preview_applies_each_cue_with_its_own_settings(monkeypatch):
     out = blur_preview.generate_blur_preview(
         "unused.mp4",
         0,
-        cues=[("bottom text", {**base, "y": 190}), ("top text", {**base, "y": 50})],
+        cues=[blur_preview.PreviewCue("bottom text", {**base, "y": 190}), blur_preview.PreviewCue("top text", {**base, "y": 50})],
     )
 
     def changed(y0, y1):
@@ -198,9 +198,7 @@ def test_refinement_reuses_recognised_frames(monkeypatch):
 
     def refine(known):
         engine = Engine()
-        items = edge_refine.refine_subtitle_boundaries(
-            copy.deepcopy(cues), "v.mp4", [Pipeline(0), Pipeline(1)], engine, 0.5, 10.0, 40, 3, known_texts=known
-        )
+        items = edge_refine.refine_subtitle_boundaries(copy.deepcopy(cues), "v.mp4", [Pipeline(0), Pipeline(1)], engine, 0.5, 10.0, 40, 3, known_texts=known)
         return items, engine.calls
 
     plain, all_calls = refine(None)

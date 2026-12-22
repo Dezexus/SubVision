@@ -13,7 +13,7 @@ from subvision.api.dependencies import get_video_path
 from subvision.core.storage import storage_manager
 from subvision.core.utils import validate_filename
 from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, clear_active_job_if_match, set_active_job
-from subvision.rendering.blur_preview import generate_blur_preview
+from subvision.rendering.blur_preview import PreviewCue, generate_blur_preview
 from subvision.processing.subtitle_parser import parse_srt
 from subvision.processing.presets import get_all_presets, get_supported_languages, get_preset_config
 
@@ -137,7 +137,15 @@ async def preview_blur_frame(config: BlurPreviewConfig):
             generate_blur_preview,
             video_path=video_path,
             frame_index=config.frame_index,
-            cues=[(cue.text, cue.blur_settings.model_dump()) for cue in config.cues],
+            cues=[
+                PreviewCue(
+                    cue.text,
+                    cue.blur_settings.model_dump(),
+                    None if cue.start is None or cue.end is None else (cue.start, cue.end),
+                    tuple(cue.nearby),
+                )
+                for cue in config.cues
+            ],
         )
         if preview_image is None:
             raise HTTPException(status_code=500, detail="Failed to generate preview")
