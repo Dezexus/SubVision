@@ -4,6 +4,8 @@ import type { BlurSettings } from '../types';
 /** Placeholder until blur-defaults loads from backend (matches domain/models.py). */
 const placeholderBlurSettings: BlurSettings = {
   mode: 'hybrid',
+  fit_text: true,
+  fit_padding: 8,
   y: 0,
   x_offset: 0,
   align: 'center',

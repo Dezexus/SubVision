@@ -58,6 +58,10 @@ export type OcrSettings = Omit<ProcessConfig, 'filename' | 'client_id' | 'roi' |
 
 export interface BlurSettings {
   mode: 'blur' | 'hybrid';
+  /** Take each cue's zone from its `box`; cues without one use the position and size below. */
+  fit_text?: boolean;
+  /** Margin around the box in px. */
+  fit_padding?: number;
   y: number;
   /** Which edge of the zone stays put as the cue length changes (text alignment). */
   align: 'center' | 'left' | 'right';
@@ -91,6 +95,8 @@ export interface SubtitleItem {
   conf: number;
   /** Subtitle region this cue came from; missing means 0. */
   track?: number;
+  /** Where the text was recognised on the frame; missing for imported and added cues. */
+  box?: Roi;
   isEdited?: boolean;
   /** The user confirmed that a doubtful text is right. */
   verified?: boolean;
@@ -107,7 +113,7 @@ export type WebSocketMessage =
   | { type: 'progress'; current: number; total: number; eta: string; job_id?: string }
   | { type: 'subtitle_new'; item: SubtitleItem; job_id?: string }
   | { type: 'subtitles_replace'; items: SubtitleItem[]; job_id?: string }
-  | { type: 'finish'; success: boolean; download_url?: string; download_filename?: string; error?: string; subtitles?: SubtitleItem[]; job_id?: string }
+  | { type: 'finish'; success: boolean; download_url?: string; download_filename?: string; error?: string; subtitles?: SubtitleItem[]; region?: Roi | null; frame?: number | null; track?: number; job_id?: string }
   | { type: 'pong'; job_id?: string };
 export interface SessionStatus {
   has_active_job: boolean;

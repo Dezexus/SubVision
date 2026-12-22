@@ -7,7 +7,7 @@ import { allTrackSettings, settingsForTrack, useBlurStore } from '../../../store
 import { useTrackLabel } from '../../../hooks/useTrackLabel';
 import { Button, Disclosure, Field, Hint, LinkButton, Notice, Segmented, SidePanel, Slider } from '../../../shared/ui';
 import { cn, countTracks, downloadFile, exportStem, exportWithSuffix, subtitleAt, trackOf } from '../../../shared/lib';
-import { calculateTextRect, PLACEHOLDER_TEXT } from '../../../shared/lib/textGeometry';
+import { calculateTextRect, DEFAULT_FIT_PADDING, PLACEHOLDER_TEXT } from '../../../shared/lib/textGeometry';
 import { JobProgress } from '../../../components/JobProgress';
 import { useBlurPreview } from '../hooks/useBlurPreview';
 import { useStartBlurRender } from '../mutations/useStartBlurRender';
@@ -44,6 +44,11 @@ export const BlurControlPanel = () => {
   const trackCount = countTracks(rois.length, subtitles);
   const track = Math.min(activeTrack, trackCount - 1);
   const settings = settingsForTrack(trackState, track);
+
+  const cues = subtitles.filter((s) => trackOf(s) === track && s.text.trim());
+  const unmeasured = cues.filter((s) => !s.box).length;
+  const canFit = cues.length > unmeasured;
+  const fits = canFit && settings.fit_text !== false;
 
   const { data: defaultBlurSettings } = useDefaultBlurSettingsQuery();
   const { isPreviewUpdating } = useBlurPreview(metadata, trackState, subtitles, currentFrameIndex, setBlurPreviewUrl);
@@ -165,8 +170,31 @@ export const BlurControlPanel = () => {
       footer={footer}
     >
       <Notice tone="ok" icon={<Move size={18} />} title={trackCount > 1 ? t('blur.zonesTitle') : t('blur.zoneTitle')}>
-        {t('blur.zoneHint')}
+        {t(fits ? 'blur.zoneHintFitted' : 'blur.zoneHint')}
       </Notice>
+
+      {canFit && (
+        <label className="flex gap-2.5">
+          <input
+            type="checkbox"
+            disabled={isProcessing}
+            checked={fits}
+            onChange={(e) => setTrackSettings(track, { fit_text: e.target.checked })}
+            className="shrink-0 w-[18px] h-[18px] mt-px accent-brand-500"
+          />
+          <span>
+            <span className="font-semibold">{trackCount > 1 ? t('blur.fitFor', { name: label(track) }) : t('blur.fit')}</span>
+            <Hint>{t('blur.fitHint')}</Hint>
+          </span>
+        </label>
+      )}
+      {fits && (
+        <Slider
+          label={t('blur.fitPadding')} max={60} suffix="px" disabled={isProcessing}
+          value={settings.fit_padding ?? DEFAULT_FIT_PADDING}
+          onChange={number((fit_padding) => setTrackSettings(track, { fit_padding }))}
+        />
+      )}
 
       <Field label={t('blur.method')}>
         <div role="radiogroup" aria-label={t('blur.method')} className="flex flex-col gap-2">
@@ -211,6 +239,7 @@ export const BlurControlPanel = () => {
       </Field>
 
       <Disclosure label={trackCount > 1 ? t('blur.exactFor', { name: label(track) }) : t('blur.exact')}>
+        {fits && <Hint>{unmeasured > 0 ? t('blur.exactUnmeasured', { count: unmeasured }) : t('blur.exactUnused')}</Hint>}
         <Field label={t('blur.align')}>
           <Segmented
             label={t('blur.align')}

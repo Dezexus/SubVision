@@ -1,6 +1,6 @@
 import math
 import re
-from typing import Tuple, Dict, Any
+from typing import Any, Dict, Optional, Tuple
 
 
 def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> int:
@@ -26,10 +26,26 @@ def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> i
     return int(math.ceil(width * font_size * width_multiplier))
 
 
-def calculate_text_roi(text: str, width: int, height: int, settings: Dict[str, Any]) -> Tuple[int, int, int, int]:
-    """Calculate the coordinates of the text base rectangle (green area)."""
+def _fitted_roi(box: Any, width: int, height: int, settings: Dict[str, Any]) -> Optional[Tuple[int, int, int, int]]:
+    """Zone around the place where the text was recognised, or None if it is unknown."""
+    if not settings.get("fit_text", True) or not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    x, y, w, h = (int(v) for v in box)
+    if w <= 0 or h <= 0:
+        return None
+    pad = max(0, int(settings.get("fit_padding", 8)))
+    x0, y0 = max(0, x - pad), max(0, y - pad)
+    x1, y1 = min(width, x + w + pad), min(height, y + h + pad)
+    return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+
+def calculate_text_roi(text: str, width: int, height: int, settings: Dict[str, Any], box: Any = None) -> Tuple[int, int, int, int]:
+    """Text base rectangle (green area): around ``box``, where the text was recognised, or estimated from the text."""
     if not text:
         return 0, 0, 0, 0
+    fitted = _fitted_roi(box, width, height, settings)
+    if fitted:
+        return fitted
 
     y_pos = int(settings.get("y", height - 50))
     if y_pos > height:

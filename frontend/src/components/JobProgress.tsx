@@ -4,19 +4,21 @@ import { useStopOcr } from '../features/settings/mutations/useStopOcr';
 import { useStopBlurRender } from '../features/blur/mutations/useStopBlurRender';
 import { Button, Hint } from '../shared/ui';
 import { useTranslation } from '../i18n';
+import { jobKind } from '../hooks/processingEvents';
 
 /** Replaces a stage's main action while its job runs. */
 export const JobProgress = () => {
   const { t } = useTranslation();
   const { current, total, eta } = useProcessingStore((s) => s.progress);
   const isOcr = useProcessingStore((s) => !!s.activeOcrJobId);
+  const isFind = useProcessingStore((s) => jobKind(s.activeOcrJobId) === 'find');
   const isRender = useProcessingStore((s) => !!s.activeBlurJobId);
   const found = useProcessingStore((s) => s.subtitles.length);
   const { execute: stopOcr } = useStopOcr();
   const { execute: stopRender } = useStopBlurRender();
 
   const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
-  const title = isOcr ? t('progress.ocr') : isRender ? t('progress.render') : t('progress.starting');
+  const title = isFind ? t('progress.find') : isOcr ? t('progress.ocr') : isRender ? t('progress.render') : t('progress.starting');
 
   return (
     <>
@@ -34,7 +36,7 @@ export const JobProgress = () => {
       >
         <div className="h-full bg-brand-500 transition-[width] duration-300" style={{ width: `${percent}%` }} />
       </div>
-      {isOcr && <Hint>{t('progress.found', { count: found })}</Hint>}
+      {isOcr && !isFind && <Hint>{t('progress.found', { count: found })}</Hint>}
       <Button
         variant="secondary"
         icon={<Square size={14} fill="currentColor" />}

@@ -1,10 +1,13 @@
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
+from statistics import median
 from typing import Any
 
 from subvision.processing.text_utils import is_similar, SUBTITLE_SIMILARITY_THRESH, normalize_text
 
 SubtitleItem = dict[str, Any]
+# x, y, width, height in frame pixels.
+Box = tuple[int, int, int, int]
 
 # Scene detail misread as 1-2 characters ("7", "RA") scores high but only lasts a
 # few samples; real short lines ("No") stay on screen long enough to be read.
@@ -12,27 +15,48 @@ SHORT_TEXT_MAX_LEN = 2
 SHORT_TEXT_MIN_DURATION = 0.5
 
 
+def union_box(boxes: Iterable[Sequence[int]]) -> Box | None:
+    """Smallest box around all the given ones."""
+    edges = [(x, y, x + w, y + h) for x, y, w, h in boxes]
+    if not edges:
+        return None
+    x0, y0 = min(e[0] for e in edges), min(e[1] for e in edges)
+    return x0, y0, max(e[2] for e in edges) - x0, max(e[3] for e in edges) - y0
+
+
 class SubtitleEvent:
     """Represents a tracked subtitle event."""
 
-    def __init__(self, text: str, start: float, end: float, conf: float) -> None:
+    def __init__(self, text: str, start: float, end: float, conf: float, box: Box | None = None) -> None:
         self.text: str = text
         self.start: float = start
         self.end: float = end
         self.max_conf: float = conf
         self.gap_frames: int = 0
         self.observations: list[tuple[str, float]] = [(text, conf)]
+        # Where each text was seen.
+        self.boxes: list[tuple[str, Box]] = [(text, box)] if box else []
 
-    def add_observation(self, text: str, conf: float) -> None:
+    def add_observation(self, text: str, conf: float, box: Box | None = None) -> None:
         norm = normalize_text(text)
         if norm:
             self.observations.append((norm, conf))
+            if box:
+                self.boxes.append((norm, box))
 
-    def extend(self, text: str, end: float, conf: float) -> None:
+    def resolved_box(self, text: str) -> Box | None:
+        """Where the text is on the frame: the median of its readings, so that a stray one does not matter."""
+        found = [box for seen, box in self.boxes if seen == text] or [box for _, box in self.boxes]
+        if not found:
+            return None
+        x0, y0, x1, y1 = (round(median(edge)) for edge in zip(*((x, y, x + w, y + h) for x, y, w, h in found), strict=True))
+        return x0, y0, x1 - x0, y1 - y0
+
+    def extend(self, text: str, end: float, conf: float, box: Box | None = None) -> None:
         """Update end time and collect OCR observations."""
         self.end = end
         self.gap_frames = 0
-        self.add_observation(text, conf)
+        self.add_observation(text, conf, box)
         norm = normalize_text(text)
         if len(norm) > len(self.text) or (len(norm) == len(self.text) and conf > self.max_conf):
             self.text = norm
@@ -87,7 +111,7 @@ class SubtitleAggregator:
         self.lead_out = 0.0
         self.abut_gap_max = float(abut_gap_max)
 
-    def add_result(self, text: str, conf: float, timestamp: float) -> None:
+    def add_result(self, text: str, conf: float, timestamp: float, box: Box | None = None) -> None:
         """Process a new OCR result."""
         norm_text = normalize_text(text)
 
@@ -102,12 +126,12 @@ class SubtitleAggregator:
         if is_valid:
             if self.active_event:
                 if is_similar(self.active_event.text, norm_text, SUBTITLE_SIMILARITY_THRESH) or norm_text in self.active_event.text or self.active_event.text in norm_text:
-                    self.active_event.extend(norm_text, frame_end_time, conf)
+                    self.active_event.extend(norm_text, frame_end_time, conf, box)
                 else:
                     self._commit_event()
-                    self.active_event = SubtitleEvent(norm_text, timestamp, frame_end_time, conf)
+                    self.active_event = SubtitleEvent(norm_text, timestamp, frame_end_time, conf, box)
             else:
-                self.active_event = SubtitleEvent(norm_text, timestamp, frame_end_time, conf)
+                self.active_event = SubtitleEvent(norm_text, timestamp, frame_end_time, conf, box)
         else:
             if self.active_event:
                 self.active_event.gap_frames += 1
@@ -130,6 +154,8 @@ class SubtitleAggregator:
                     "text": text,
                     "conf": conf,
                 }
+                if box := self.active_event.resolved_box(text):
+                    item["box"] = list(box)
                 self.srt_data.append(item)
                 if self.on_new_subtitle:
                     self.on_new_subtitle(item)
@@ -161,6 +187,8 @@ class SubtitleAggregator:
 
             if time_gap <= 0.5 and text_match:
                 prev["end"] = curr["end"]
+                if box := union_box(item["box"] for item in (prev, curr) if "box" in item):
+                    prev["box"] = list(box)
                 if len(curr["text"]) > len(prev["text"]):
                     prev["text"] = curr["text"]
             else:

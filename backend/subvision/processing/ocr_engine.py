@@ -101,6 +101,20 @@ class PaddleWrapper:
         return " ".join(text for text, _ in kept), min(score for _, score in kept)
 
 
+def text_lines(result_list: Any, conf_thresh: float) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """Lines of a ``predict_batch`` result that ``parse_results`` keeps, with their [x, y, w, h] in the image."""
+    if not result_list or not result_list[0]:
+        return []
+    result = result_list[0]
+    lines = []
+    for text, score, box in zip(result["rec_texts"], result["rec_scores"], result.get("rec_boxes", ()), strict=False):
+        text = str(text).strip()
+        if text and float(score) >= conf_thresh:
+            x0, y0, x1, y1 = (int(v) for v in box)
+            lines.append((text, (x0, y0, x1 - x0, y1 - y0)))
+    return lines
+
+
 _engine_lock = threading.Lock()
 _engines: OrderedDict[tuple[str, bool], PaddleWrapper] = OrderedDict()
 

@@ -762,7 +762,7 @@ class InpaintEffect:
             text = sub.get("text", "").strip()
             if not text:
                 continue
-            roi = calculate_text_roi(text, width, height, self.blur_settings)
+            roi = calculate_text_roi(text, width, height, self.blur_settings, sub.get("box"))
             if roi[2] <= 0 or roi[3] <= 0:
                 continue
 

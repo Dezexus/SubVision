@@ -75,7 +75,7 @@ class BlurEffect:
             text = sub.get("text", "").strip()
             if not text:
                 continue
-            text_roi = calculate_text_roi(text, width, height, blur_dict)
+            text_roi = calculate_text_roi(text, width, height, blur_dict, sub.get("box"))
             if text_roi[2] <= 0 or text_roi[3] <= 0:
                 continue
             start_f = max(0, int(sub["start"] * fps) - 1)

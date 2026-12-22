@@ -3,8 +3,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper, get_paddle_engine
-from subvision.processing.aggregator import SubtitleAggregator, SubtitleItem
+from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper, get_paddle_engine, text_lines
+from subvision.processing.aggregator import Box, SubtitleAggregator, SubtitleItem, union_box
 from subvision.processing.edge_refine import refine_subtitle_boundaries
 from subvision.processing.filters import ImagePipeline
 from subvision.processing.video_reader import VideoProvider
@@ -31,6 +31,8 @@ class _Track:
     aggregator: SubtitleAggregator
     last_text: str = ""
     last_conf: float = 0.0
+    # Where the last text is on the frame.
+    last_box: Box | None = None
     # The last inference failed, so what is on screen is unknown.
     unread: bool = False
     # An empty ROI means "whole frame" only for the first region; extra empty
@@ -75,17 +77,20 @@ class _SampleQueue:
         for sample in samples:
             track = sample.track
             if sample.image is None:
-                track.last_text, track.last_conf, track.unread = "", 0.0, False
+                track.last_text, track.last_conf, track.last_box, track.unread = "", 0.0, None, False
             elif not sample.repeat:
                 self._read(sample, next(results))
             elif track.unread:
                 # "No text" would be a guess: read this frame instead of repeating it.
                 self._read(sample, self._engine.predict_batch([sample.image])[0])
-            track.aggregator.add_result(track.last_text, track.last_conf, sample.timestamp)
+            track.aggregator.add_result(track.last_text, track.last_conf, sample.timestamp, track.last_box)
 
     def _read(self, sample: _Sample, raw: Any) -> None:
         track = sample.track
         track.last_text, track.last_conf = PaddleWrapper.parse_results(raw, self._min_conf)
+        box = union_box(box for _, box in text_lines(raw, self._min_conf))
+        left, top = track.pipeline.roi_origin
+        track.last_box = (box[0] + left, box[1] + top, box[2], box[3]) if box else None
         track.unread = raw is None
         if raw is not None:
             self.known_texts[(track.index, sample.frame_idx)] = track.last_text

@@ -468,3 +468,24 @@ def test_text_missing_from_the_mask_is_still_hidden(monkeypatch):
 
     result = effect.apply(shown.copy(), 40)
     assert np.abs(result.astype(int) - shown)[extra].mean() > 30
+
+
+def test_zone_of_a_recognised_cue_surrounds_its_text():
+    settings = {**SETTINGS, "fit_padding": 10}
+    assert calculate_text_roi("Hi", 1920, 1080, settings, [500, 960, 900, 40]) == (490, 950, 920, 60)
+    assert calculate_text_roi("Hi", 1920, 1080, settings, [2, 1045, 1915, 30]) == (0, 1035, 1920, 45)
+
+
+@pytest.mark.parametrize("box, extra", [(None, {}), ([1, 2], {}), ([5, 5, 0, 9], {}), ([500, 960, 900, 40], {"fit_text": False})])
+def test_zone_is_estimated_without_a_usable_place(box, extra):
+    settings = {**SETTINGS, **extra}
+    assert calculate_text_roi("Hi", 1920, 1080, settings, box) == calculate_text_roi("Hi", 1920, 1080, SETTINGS)
+
+
+def test_both_effects_use_the_place_of_the_cue(monkeypatch):
+    from subvision.rendering.effects.blur import BlurEffect
+
+    cue = {"text": "Hello", "start": 1.0, "end": 3.0, "box": [70, 85, 100, 40]}
+    blur = BlurEffect({**SETTINGS, "fit_padding": 5})
+    blur.prepare([cue], 520, 220, 20.0, 100, "")
+    assert blur.frame_blur_map[40] == [(65, 80, 110, 50)]

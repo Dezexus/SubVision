@@ -56,8 +56,8 @@ interface VideoState {
   setPreviewMode: (mode: boolean) => void;
   setPreviewVolume: (vol: number) => void;
   setCurrentFrame: (frame: number | ((prev: number) => number)) => void;
-  /** Set the ROI of the active track. */
-  setRoi: (roi: Roi) => void;
+  /** Set the ROI of a track, the active one by default. */
+  setRoi: (roi: Roi, track?: number) => void;
   setActiveTrack: (track: number) => void;
   /** Add a region and make it current. */
   addTrack: () => void;
@@ -133,10 +133,11 @@ export const useVideoStore = create<VideoState>()((set, get) => ({
     currentFrameIndex: typeof frame === 'function' ? frame(state.currentFrameIndex) : frame,
   })),
 
-  setRoi: (roi) => set((state) => {
+  setRoi: (roi, track) => set((state) => {
+    const target = track ?? state.activeTrack;
     const rois = [...state.rois];
-    while (rois.length <= state.activeTrack) rois.push(EMPTY_ROI);
-    rois[state.activeTrack] = roi;
+    while (rois.length <= target) rois.push(EMPTY_ROI);
+    rois[target] = roi;
     return { rois };
   }),
 

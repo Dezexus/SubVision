@@ -3,11 +3,11 @@ import { useShallow } from 'zustand/react/shallow';
 import { useVideoStore } from '../../../store/videoStore';
 import { useProcessingStore } from '../../../store/processingStore';
 import { settingsForTrack, useBlurStore } from '../../../store/blurStore';
-import { calculateTextRect, effectRect, PLACEHOLDER_TEXT, settingsFromRect, type TextRect } from '../../../shared/lib/textGeometry';
+import { calculateTextRect, DEFAULT_FIT_PADDING, effectRect, isFitted, PLACEHOLDER_TEXT, settingsFromRect, type TextRect } from '../../../shared/lib/textGeometry';
 import { cn, countTracks, trackColor, trackOf } from '../../../shared/lib';
 import { useTranslation } from '../../../i18n';
 import { useTrackLabel } from '../../../hooks/useTrackLabel';
-import type { VideoMetadata } from '../../../types';
+import type { SubtitleItem, VideoMetadata } from '../../../types';
 
 type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
 
@@ -19,6 +19,7 @@ const HANDLES: { handle: Exclude<Handle, 'move'>; className: string }[] = [
 ];
 
 const MIN_SIZE = 12;
+const MAX_FIT_PADDING = 60;
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 /** New rectangle after dragging `handle` by (dx, dy) video pixels; stays inside the frame. */
@@ -35,6 +36,13 @@ function dragRect(from: TextRect, handle: Handle, dx: number, dy: number, frameW
   if (handle.includes('n')) top = clamp(top + dy, 0, bottom - MIN_SIZE);
   if (handle.includes('s')) bottom = clamp(bottom + dy, top + MIN_SIZE, frameH);
   return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/** The cue nearest in time whose place on the frame is known. */
+function nearestBoxed(cues: SubtitleItem[], time: number): SubtitleItem | undefined {
+  const distance = (s: SubtitleItem) => Math.max(s.start - time, time - s.end, 0);
+  return cues.filter((s) => s.box && s.text.trim()).reduce<SubtitleItem | undefined>(
+    (best, s) => (!best || distance(s) < distance(best) ? s : best), undefined);
 }
 
 /** The rectangle as CSS, in percent of the frame. */
@@ -93,9 +101,11 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
     return Array.from({ length: trackCount }, (_, track) => {
       const cue = subtitles.find((s) => trackOf(s) === track && time >= s.start && time <= s.end && s.text.trim());
       const settings = settingsForTrack(blurState, track);
-      const text = cue?.text.trim() ?? PLACEHOLDER_TEXT;
-      const rect = calculateTextRect(text, width, height, settings);
-      return { track, text, settings, idle: !cue, rect, effect: effectRect(rect, width, height, settings) };
+      // Between cues a fitted zone shows where the nearest one was.
+      const shown = cue ?? (settings.fit_text !== false ? nearestBoxed(subtitles.filter((s) => trackOf(s) === track), time) : undefined);
+      const text = shown?.text.trim() ?? PLACEHOLDER_TEXT;
+      const rect = calculateTextRect(text, width, height, settings, shown?.box);
+      return { track, text, settings, idle: !cue, fitted: isFitted(settings, shown?.box), rect, effect: effectRect(rect, width, height, settings) };
     });
   }, [subtitles, currentFrameIndex, fps, trackCount, blurState, width, height]);
 
@@ -106,6 +116,9 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
     const frame = e.currentTarget.closest('[data-zones]')!.getBoundingClientRect();
     const start = { x: e.clientX, y: e.clientY };
     setActiveTrack(zone.track);
+    // The place of a fitted zone is measured; only its margin is a matter of taste.
+    if (zone.fitted && handle === 'move') return;
+    const padding = zone.settings.fit_padding ?? DEFAULT_FIT_PADDING;
 
     const onMove = (ev: PointerEvent) => {
       let dx = Math.round((ev.clientX - start.x) * (width / frame.width));
@@ -114,6 +127,13 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
       if (ev.shiftKey && handle === 'move') {
         if (Math.abs(dx) > Math.abs(dy)) dy = 0;
         else dx = 0;
+      }
+      if (zone.fitted) {
+        const outX = handle.includes('w') ? -dx : dx;
+        const outY = handle.includes('n') ? -dy : dy;
+        const grow = Math.abs(outX) > Math.abs(outY) ? outX : outY;
+        setTrackSettings(zone.track, { fit_padding: clamp(padding + grow, 0, MAX_FIT_PADDING) });
+        return;
       }
       const next = settingsFromRect(zone.text, width, dragRect(zone.rect, handle, dx, dy, width, height), zone.settings);
       setPositioned(zone.track, true);
@@ -132,7 +152,7 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
   return (
     <div data-zones className="absolute inset-0 z-10 pointer-events-none">
       {zones.map((zone) => {
-        const { track, rect, effect, settings, idle } = zone;
+        const { track, rect, effect, settings, idle, fitted } = zone;
         const isCurrent = track === activeTrack;
         const blurred = liveBlur && !idle && settings.mode === 'blur';
         // Playback shows the result, so a zone that is being blurred loses its frame.
@@ -156,11 +176,12 @@ export const ZoneOverlay = ({ metadata, showFrames, isPlaying, liveBlur }: Props
               />
             )}
             <div
-              title={framed ? t('editor.dragZone') : undefined}
+              title={framed ? t(fitted ? 'editor.fittedZone' : 'editor.dragZone') : undefined}
               onPointerDown={(e) => framed && startDrag(e, zone, 'move')}
               className={cn(
                 'absolute touch-none',
-                framed && 'pointer-events-auto cursor-move border-2',
+                framed && 'pointer-events-auto border-2',
+                framed && !fitted && 'cursor-move',
                 framed && trackColor(track).border,
                 framed && (idle || !isCurrent) && 'border-dashed',
                 isCurrent && 'z-10',

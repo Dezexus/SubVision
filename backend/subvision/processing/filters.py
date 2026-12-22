@@ -27,6 +27,13 @@ class ImagePipeline:
             return crop if crop.size > 0 else None
         return frame if frame.size > 0 else None
 
+    @property
+    def roi_origin(self) -> tuple[int, int]:
+        """Frame position of the crop's top left corner."""
+        if self.roi and len(self.roi) == 4 and self.roi[2] > 0:
+            return max(0, int(self.roi[0])), max(0, int(self.roi[1]))
+        return 0, 0
+
     def check_motion(self, roi_crop: np.ndarray) -> bool:
         """Return True if OCR may be skipped (ROI unchanged). Updates motion baseline."""
         if not self.smart_skip:

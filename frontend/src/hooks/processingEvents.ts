@@ -5,16 +5,18 @@
  */
 import { useProcessingStore } from '../store/processingStore';
 import { useUIStore } from '../store/uiStore';
+import { useVideoStore } from '../store/videoStore';
 import { translate } from '../i18n';
 import type { SessionStatus, WebSocketMessage } from '../types';
 
-export type JobKind = 'ocr' | 'blur';
+export type JobKind = 'ocr' | 'find' | 'blur';
 type FinishMessage = Extract<WebSocketMessage, { type: 'finish' }>;
 
-/** Job IDs are `{ocr|blur}_{client_id}_{8hex}` (contract with the backend). */
+/** Job IDs are `{ocr|find|blur}_{client_id}_{8hex}` (contract with the backend). */
 export function jobKind(jobId: string | null | undefined): JobKind | null {
   if (!jobId) return null;
   if (jobId.startsWith('ocr_')) return 'ocr';
+  if (jobId.startsWith('find_')) return 'find';
   if (jobId.startsWith('blur_')) return 'blur';
   return null;
 }
@@ -28,7 +30,8 @@ export function bindActiveJobId(jobId: string | null | undefined): void {
   const kind = jobKind(jobId);
   if (!kind || !jobId) return;
   const store = useProcessingStore.getState();
-  if (kind === 'ocr') {
+  // Looking for the region is the first step of recognition and shares its slot.
+  if (kind !== 'blur') {
     if (store.activeOcrJobId !== jobId) store.setActiveOcrJobId(jobId);
     if (store.activeBlurJobId) store.setActiveBlurJobId(null);
   } else {
@@ -53,6 +56,16 @@ function finishJob(): void {
   store.setActiveBlurJobId(null);
 }
 
+/** Put a found region on its track, if the track still exists, and show the frame with its longest line. */
+function applyRegion({ region, frame, track = 0 }: FinishMessage): boolean {
+  const video = useVideoStore.getState();
+  if (!region || track >= video.rois.length) return false;
+  video.setRoi(region, track);
+  video.setActiveTrack(track);
+  if (typeof frame === 'number') video.setCurrentFrame(frame);
+  return true;
+}
+
 function applyFinishState(data: FinishMessage, showToast: boolean): void {
   finishJob();
   const store = useProcessingStore.getState();
@@ -61,6 +74,12 @@ function applyFinishState(data: FinishMessage, showToast: boolean): void {
 
   if (!data.success) {
     if (showToast) addToast(data.error || translate('toasts.taskFailed'), 'error');
+    return;
+  }
+
+  if (kind === 'find') {
+    const applied = applyRegion(data);
+    if (showToast) addToast(translate(applied ? 'toasts.regionFound' : 'toasts.regionNotFound'), applied ? 'success' : 'error');
     return;
   }
 
@@ -86,6 +105,11 @@ function softRecoverFinish(data: FinishMessage): void {
   if (!data.success) return;
   const store = useProcessingStore.getState();
   const kind = jobKind(data.job_id);
+  if (kind === 'find') {
+    const current = useVideoStore.getState().rois[data.track ?? 0];
+    if (current && current[2] <= 0) applyRegion(data);
+    return;
+  }
   if (kind !== 'blur' && data.subtitles?.length && store.subtitles.length === 0) {
     store.setSubtitles(data.subtitles);
   }

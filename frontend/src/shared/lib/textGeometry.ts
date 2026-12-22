@@ -1,4 +1,4 @@
-import type { BlurSettings } from '../../types';
+import type { BlurSettings, Roi } from '../../types';
 
 /** Text used to size a zone when no cue is on screen. */
 export const PLACEHOLDER_TEXT = 'Preview Text Size';
@@ -36,16 +36,35 @@ function textUnits(text: string): number {
   return width;
 }
 
-/** Mirrors backend calculate_text_roi (green frame). */
+/** Margin around the recognised text when the settings do not say (domain/models.py). */
+export const DEFAULT_FIT_PADDING = 8;
+
+/** Whether the zone of a cue follows the place where its text was recognised. */
+export const isFitted = (settings: Pick<BlurSettings, 'fit_text'>, box: Roi | undefined): box is Roi =>
+  settings.fit_text !== false && !!box && box[2] > 0 && box[3] > 0;
+
+/** Mirrors backend calculate_text_roi (green frame): around `box`, or estimated from the text. */
 export function calculateTextRect(
   text: string,
   frameWidth: number,
   frameHeight: number,
   settings: Pick<BlurSettings, 'y' | 'font_size' | 'width_multiplier' | 'height_multiplier'>
-    & { x_offset?: number; align?: BlurSettings['align'] }
+    & { x_offset?: number; align?: BlurSettings['align'] } & Pick<BlurSettings, 'fit_text' | 'fit_padding'>,
+  box?: Roi,
 ): TextRect {
   if (!text) {
     return { x: 0, y: 0, w: 0, h: 0 };
+  }
+  if (isFitted(settings, box)) {
+    const pad = settings.fit_padding ?? DEFAULT_FIT_PADDING;
+    const x = Math.max(0, box[0] - pad);
+    const y = Math.max(0, box[1] - pad);
+    return {
+      x,
+      y,
+      w: Math.min(frameWidth, box[0] + box[2] + pad) - x,
+      h: Math.min(frameHeight, box[1] + box[3] + pad) - y,
+    };
   }
 
   let yPos = settings.y;

@@ -1,11 +1,20 @@
 import axios from 'axios';
 import { API_URL } from './config';
-import type { ProcessConfig, RenderConfig, SubtitleItem, BlurSettings, Language, OcrSettings, SessionStatus } from '../../types';
+import type { ProcessConfig, RenderConfig, Roi, SubtitleItem, BlurSettings, Language, OcrSettings, SessionStatus } from '../../types';
 
 export interface SrtImport {
   subtitles: SubtitleItem[];
   /** Lines of the file where a cue could not be read. */
   skipped_lines: number[];
+}
+
+export interface FindRegionConfig {
+  filename: string;
+  client_id: string;
+  languages: string;
+  track: number;
+  /** Regions of the other tracks. */
+  exclude: Roi[];
 }
 
 export const processApi = {
@@ -28,7 +37,7 @@ export const processApi = {
     filename: string;
     frame_index: number;
     /** Cues on screen, each with its own track settings. */
-    cues: { text: string; blur_settings: BlurSettings; start: number; end: number; nearby: [number, number][] }[];
+    cues: { text: string; blur_settings: BlurSettings; box?: Roi; start: number; end: number; nearby: [number, number][] }[];
   }, signal?: AbortSignal) => {
     const response = await axios.post(`${API_URL}/process/preview_blur`, config, {
       responseType: 'blob',
@@ -41,6 +50,12 @@ export const processApi = {
     const response = await axios.post<{ status: string; job_id: string }>(
       `${API_URL}/process/start`, config
     );
+    return response.data;
+  },
+
+  /** Look for the subtitles over the whole video; the region arrives with the finish event. */
+  findRegion: async (config: FindRegionConfig) => {
+    const response = await axios.post<{ status: string; job_id: string }>(`${API_URL}/process/find_region`, config);
     return response.data;
   },
 

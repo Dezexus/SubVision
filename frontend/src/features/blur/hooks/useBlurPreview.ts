@@ -3,7 +3,7 @@ import axios from 'axios';
 import { api } from '../../../shared/api';
 import { trackOf } from '../../../shared/lib';
 import { settingsForTrack, type TrackSettingsSource } from '../../../store/blurStore';
-import type { VideoMetadata, BlurSettings, SubtitleItem } from '../../../types';
+import type { VideoMetadata, BlurSettings, Roi, SubtitleItem } from '../../../types';
 
 const MAX_BLUR_CACHE = 30;
 const blurCache = new Map<string, string>();
@@ -11,6 +11,7 @@ const blurCache = new Map<string, string>();
 interface PreviewCue {
   text: string;
   settings: BlurSettings;
+  box?: Roi;
   start: number;
   end: number;
   /** Times of the track's other cues close by: the server looks for a frame without text between them. */
@@ -42,6 +43,7 @@ export const useBlurPreview = (
         .map((s): PreviewCue => ({
           text: s.text.trim(),
           settings: settingsForTrack(trackState, trackOf(s)),
+          box: s.box,
           start: s.start,
           end: s.end,
           nearby: subtitles

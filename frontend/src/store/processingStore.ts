@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { SubtitleItem } from '../types';
+import type { Roi, SubtitleItem } from '../types';
 import { trackOf } from '../shared/lib/tracks';
 
 const HISTORY_LIMIT = 50;
@@ -30,6 +30,14 @@ function removePersistedSubtitles(): void {
   } catch (error) {
     console.warn('Failed to clear persisted subtitles', error);
   }
+}
+
+/** Smallest box around two; unknown if either is. */
+function unionBox(a: Roi | undefined, b: Roi | undefined): Roi | undefined {
+  if (!a || !b) return undefined;
+  const x = Math.min(a[0], b[0]);
+  const y = Math.min(a[1], b[1]);
+  return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
 }
 
 export type SubtitlePatch = Partial<Omit<SubtitleItem, 'id'>>;
@@ -211,6 +219,7 @@ export const useProcessingStore = create<ProcessingState>()((set, get) => ({
       ...curr,
       end: next.end,
       text: `${curr.text} ${next.text}`.trim(),
+      box: unionBox(curr.box, next.box),
       isEdited: true,
     };
 

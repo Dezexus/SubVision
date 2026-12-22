@@ -48,6 +48,16 @@ class ProcessConfig(BaseModel):
     gap_tolerance: Optional[int] = None
 
 
+class FindRegionConfig(BaseModel):
+    filename: str
+    client_id: str
+    languages: str = "en"
+    # The track the region is for; sent back with the result.
+    track: int = Field(default=0, ge=0)
+    # Regions of the other tracks, where text is not looked for.
+    exclude: List[Tuple[int, int, int, int]] = Field(default_factory=list, max_length=8)
+
+
 class RenderConfig(BaseModel):
     filename: str
     client_id: str
@@ -61,6 +71,8 @@ class RenderConfig(BaseModel):
 class PreviewCue(BaseModel):
     text: str
     blur_settings: BlurSettings
+    # Where the text was recognised on the frame: x, y, width, height.
+    box: Optional[Tuple[int, int, int, int]] = None
     # Times in seconds. With them the preview builds the same text mask as the render.
     start: Optional[float] = None
     end: Optional[float] = None

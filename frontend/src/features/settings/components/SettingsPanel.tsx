@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { ArrowRight, Check, CheckCircle2, Crop } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Crop, ScanSearch } from 'lucide-react';
 import { useVideoStore } from '../../../store/videoStore';
 import { useProcessingStore } from '../../../store/processingStore';
 import { useConfigStore } from '../../../store/configStore';
@@ -9,6 +9,7 @@ import { Button, ConfirmDialog, Disclosure, Hint, LinkButton, Notice, SidePanel,
 import { cueFrame, needsReview, trackOf } from '../../../shared/lib';
 import { JobProgress } from '../../../components/JobProgress';
 import { ImportSrtButton } from '../../results';
+import { useFindRegion } from '../mutations/useFindRegion';
 import { useStartOcr } from '../mutations/useStartOcr';
 import { useDefaultProcessConfigQuery } from '../queries/useDefaultProcessConfigQuery';
 import { useLanguagesQuery } from '../queries/useLanguagesQuery';
@@ -46,6 +47,7 @@ export const SettingsPanel = () => {
   const applyDefaults = useConfigStore((s) => s.applyDefaults);
 
   const { execute: startOcr } = useStartOcr();
+  const { execute: findRegion } = useFindRegion();
   const { data: serverDefaults } = useDefaultProcessConfigQuery();
   const { data: languages = [{ code: 'en', name: 'English' }] } = useLanguagesQuery();
   const [confirmRestart, setConfirmRestart] = useState(false);
@@ -67,6 +69,17 @@ export const SettingsPanel = () => {
     if (missing >= 0) return;
     // A failure is shown by the mutation itself.
     startOcr({ ...config, filename: metadata.filename, client_id: clientId, roi: rois[0], rois }).catch(() => {});
+  };
+
+  const find = () => {
+    // A failure is shown by the mutation itself.
+    findRegion({
+      filename: metadata.filename,
+      client_id: clientId,
+      languages: config.languages,
+      track: activeTrack,
+      exclude: rois.filter((r, i) => i !== activeTrack && isSet(r)),
+    }).catch(() => {});
   };
 
   const goToEdit = () => {
@@ -120,6 +133,13 @@ export const SettingsPanel = () => {
           {t('ocr.regionTodoHint')}
         </Notice>
       )}
+
+      <div className="flex flex-col gap-2">
+        <Button variant="secondary" icon={<ScanSearch size={17} />} disabled={isProcessing} onClick={find}>
+          {isSet(roi) ? t('ocr.findAgain') : t('ocr.find')}
+        </Button>
+        <Hint>{t('ocr.findHint')}</Hint>
+      </div>
 
       <div className="flex flex-col gap-2">
         <label htmlFor={selectId} className="font-semibold">{t('ocr.language')}</label>

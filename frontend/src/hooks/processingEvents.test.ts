@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useProcessingStore } from '../store/processingStore';
 import { useUIStore } from '../store/uiStore';
+import { useVideoStore } from '../store/videoStore';
 import type { SubtitleItem } from '../types';
 import {
   applySessionStatus,
@@ -12,6 +13,7 @@ import {
 
 const OCR_JOB = 'ocr_client_0000aaaa';
 const OLD_OCR_JOB = 'ocr_client_1111bbbb';
+const FIND_JOB = 'find_client_3333dddd';
 const BLUR_JOB = 'blur_client_2222cccc';
 
 const sub = (id: number): SubtitleItem => ({ id, start: id, end: id + 1, text: `t${id}`, conf: 0.9 });
@@ -32,6 +34,7 @@ describe('jobKind', () => {
   it('parses the job id prefix', () => {
     expect(jobKind(OCR_JOB)).toBe('ocr');
     expect(jobKind(BLUR_JOB)).toBe('blur');
+    expect(jobKind(FIND_JOB)).toBe('find');
     expect(jobKind('other')).toBeNull();
     expect(jobKind(undefined)).toBeNull();
   });
@@ -154,5 +157,37 @@ describe('applySessionStatus', () => {
     applySessionStatus({ has_active_job: false, job_id: null, last_state: null }, { showToast: false });
     expect(store().isProcessing).toBe(false);
     expect(store().activeOcrJobId).toBeNull();
+  });
+});
+
+describe('region search', () => {
+  const found = { type: 'finish', success: true, region: [60, 930, 1800, 70], frame: 872, track: 1, job_id: FIND_JOB } as const;
+  const finish = { ...found, region: [...found.region] as [number, number, number, number] };
+
+  beforeEach(() => useVideoStore.setState({ rois: [[1, 2, 3, 4], [0, 0, 0, 0]], activeTrack: 0, currentFrameIndex: 0 }));
+
+  it('puts the region on the track it was asked for and keeps the cues', () => {
+    startJob(FIND_JOB);
+    store().setSubtitles([sub(1)]);
+    handleSocketMessage(finish);
+    const video = useVideoStore.getState();
+    expect(video.rois).toEqual([[1, 2, 3, 4], [60, 930, 1800, 70]]);
+    expect([video.activeTrack, video.currentFrameIndex]).toEqual([1, 872]);
+    expect(store().subtitles).toHaveLength(1);
+    expect(store().isProcessing).toBe(false);
+    expect(useUIStore.getState().toasts.at(-1)?.type).toBe('success');
+  });
+
+  it('says so when nothing was found', () => {
+    startJob(FIND_JOB);
+    handleSocketMessage({ ...finish, region: null, frame: null });
+    expect(useVideoStore.getState().rois[1]).toEqual([0, 0, 0, 0]);
+    expect(useUIStore.getState().toasts.at(-1)?.type).toBe('error');
+  });
+
+  it('does not replace a region drawn while the result was missed', () => {
+    const status = { has_active_job: false, job_id: null, last_state: { ...finish, track: 0 } };
+    applySessionStatus(status, { showToast: true });
+    expect(useVideoStore.getState().rois[0]).toEqual([1, 2, 3, 4]);
   });
 });

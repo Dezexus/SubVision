@@ -108,3 +108,23 @@ describe('effectRect', () => {
       .toEqual({ x: 0, y: 300, w: 410, h: 260 });
   });
 });
+
+describe('zone of a recognised cue', () => {
+  const settings = { y: 900, font_size: 30, width_multiplier: 1, height_multiplier: 1.5 };
+
+  it('surrounds the measured text, whatever the text length says', () => {
+    expect(calculateTextRect('Hi', 1920, 1080, { ...settings, fit_padding: 10 }, [500, 960, 900, 40]))
+      .toEqual({ x: 490, y: 950, w: 920, h: 60 });
+  });
+
+  it('stays inside the frame', () => {
+    expect(calculateTextRect('Hi', 1920, 1080, { ...settings, fit_padding: 10 }, [2, 1045, 1915, 30]))
+      .toEqual({ x: 0, y: 1035, w: 1920, h: 45 });
+  });
+
+  it('is estimated when fitting is off or the place is unknown', () => {
+    const estimated = calculateTextRect('Hi', 1920, 1080, settings);
+    expect(calculateTextRect('Hi', 1920, 1080, { ...settings, fit_text: false }, [500, 960, 900, 40])).toEqual(estimated);
+    expect(estimated.y + estimated.h).toBe(900);
+  });
+});

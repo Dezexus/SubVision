@@ -8,7 +8,7 @@ from io import BytesIO
 import cv2
 from pydantic import BaseModel
 
-from subvision.api.schemas import ProcessConfig, RenderConfig, BlurPreviewConfig, BlurSettings
+from subvision.api.schemas import FindRegionConfig, ProcessConfig, RenderConfig, BlurPreviewConfig, BlurSettings
 from subvision.api.dependencies import get_video_path
 from subvision.core.storage import storage_manager
 from subvision.core.utils import validate_filename
@@ -101,6 +101,17 @@ async def start_process(config: ProcessConfig, request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/find_region")
+async def find_region(config: FindRegionConfig, request: Request):
+    """Look for the subtitles over the whole video."""
+    validate_filename(config.filename)
+    try:
+        return await _start_job(request, "find", "find_region_task", config)
+    except Exception as e:
+        logger.error(f"Failed to enqueue task: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/stop")
 async def stop_process(req: StopRequest, request: Request):
     """Stop processing job."""
@@ -143,6 +154,7 @@ async def preview_blur_frame(config: BlurPreviewConfig):
                     cue.blur_settings.model_dump(),
                     None if cue.start is None or cue.end is None else (cue.start, cue.end),
                     tuple(cue.nearby),
+                    cue.box,
                 )
                 for cue in config.cues
             ],

@@ -19,6 +19,7 @@ from subvision.core.jobs import (
     extend_active_job,
 )
 from subvision.processing.pipeline import run_ocr_pipeline
+from subvision.processing.region_finder import run_region_finder
 from subvision.processing.ocr_engine import get_paddle_engine
 from subvision.rendering.pipeline import render_blur_pipeline
 from subvision.rendering.models import RenderTaskConfig
@@ -200,6 +201,19 @@ async def process_ocr_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
     await _run_job(ctx, config, body)
 
 
+async def find_region_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
+    async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
+        if cancellation.is_cancelled_sync():
+            raise TaskCancelledError("Job cancelled by user.")
+        video_path = storage_manager.source_path(os.path.basename(config["filename"]))
+        if video_path is None:
+            raise FileNotFoundError("Source video file is no longer available. It may have been deleted.")
+        found = await asyncio.to_thread(run_region_finder, video_path, config, reporter, cancellation)
+        return {**found, "track": config["track"]}
+
+    await _run_job(ctx, config, body)
+
+
 async def render_blur_task(ctx: Dict[str, Any], config: Dict[str, Any]) -> None:
     async def body(reporter: TaskReporter, cancellation: RedisCancellationToken) -> Dict[str, Any]:
         task_config = RenderTaskConfig(**config)
@@ -231,7 +245,7 @@ async def shutdown(ctx: Dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [process_ocr_task, render_blur_task]
+    functions = [process_ocr_task, find_region_task, render_blur_task]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     on_startup = startup
     on_shutdown = shutdown

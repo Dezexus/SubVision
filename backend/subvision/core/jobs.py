@@ -40,7 +40,7 @@ return 0
 
 
 def parse_client_id_from_job_id(job_id: str) -> str:
-    """Extract client_id from `{ocr|blur}_{client_id}_{8hex}`."""
+    """Extract client_id from `{ocr|find|blur}_{client_id}_{8hex}`."""
     if "_" not in job_id:
         return "unknown"
     parts = job_id.split("_")
@@ -56,6 +56,8 @@ def job_kind(job_id: str) -> str:
         return "blur"
     if job_id.startswith("ocr_"):
         return "ocr"
+    if job_id.startswith("find_"):
+        return "find"
     return "unknown"
 
 

@@ -32,6 +32,8 @@ class PreviewCue:
     span: Optional[Span] = None
     # Spans of the track's other cues close to this one, where no clean frame can be taken.
     nearby: Tuple[Span, ...] = ()
+    # Where the text was recognised.
+    box: Optional[Roi] = None
 
 
 def generate_blur_preview(video_path: str, frame_index: int, cues: List[PreviewCue]) -> Optional[np.ndarray]:
@@ -44,7 +46,7 @@ def generate_blur_preview(video_path: str, frame_index: int, cues: List[PreviewC
 
     for cue in cues:
         text = cue.text.strip()
-        roi = calculate_text_roi(text, width, height, cue.settings)
+        roi = calculate_text_roi(text, width, height, cue.settings, cue.box)
         if not text or roi[2] <= 0 or roi[3] <= 0:
             continue
         if cue.settings.get("mode", "hybrid") != "hybrid":
