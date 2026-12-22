@@ -6,7 +6,8 @@ import cv2
 import numpy as np
 
 from subvision.domain.models import BlurSettings
-from subvision.rendering.geometry import blur_reach, calculate_text_roi, expand_roi
+from subvision.rendering.cue_frames import covered_frames
+from subvision.rendering.geometry import Roi, blur_reach, calculate_text_roi, expand_roi
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ def _feather_mask(width: int, height: int, ox: int, oy: int, bw: int, bh: int, f
     return mask
 
 
-def apply_blur_to_frame(frame: np.ndarray, roi: tuple[int, int, int, int], settings: BlurSettings) -> np.ndarray:
+def apply_blur_to_frame(frame: np.ndarray, roi: Roi, settings: BlurSettings) -> np.ndarray:
     """Blur the text zone in place.
 
     On the CPU on purpose: the zone is small, so uploading and downloading the
@@ -57,7 +58,7 @@ class BlurEffect:
 
     def __init__(self, blur_settings: BlurSettings) -> None:
         self.blur_settings = blur_settings
-        self.frame_blur_map: dict[int, list[tuple[int, int, int, int]]] = {}
+        self.frame_blur_map: dict[int, list[Roi]] = {}
 
     def prepare(
         self,
@@ -78,20 +79,13 @@ class BlurEffect:
             text_roi = calculate_text_roi(text, width, height, self.blur_settings, sub.get("box"))
             if text_roi[2] <= 0 or text_roi[3] <= 0:
                 continue
-            start_f = max(0, int(sub["start"] * fps) - 1)
-            end_f = min(total_frames + 5, int(sub["end"] * fps) + 1)
-            for f_idx in range(start_f, end_f):
-                if f_idx not in self.frame_blur_map:
-                    self.frame_blur_map[f_idx] = []
-                self.frame_blur_map[f_idx].append(text_roi)
+            for f_idx in covered_frames(sub, fps, total_frames):
+                self.frame_blur_map.setdefault(f_idx, []).append(text_roi)
                 roi_count += 1
         logger.info("BlurEffect prepared: %d frame-region entries", roi_count)
 
     def apply(self, frame: np.ndarray, frame_index: int) -> np.ndarray:
         """Apply effects for the given frame index."""
-        if frame_index not in self.frame_blur_map:
-            return frame
-
-        for text_roi in self.frame_blur_map[frame_index]:
+        for text_roi in self.frame_blur_map.get(frame_index, ()):
             frame = apply_blur_to_frame(frame, text_roi, self.blur_settings)
         return frame

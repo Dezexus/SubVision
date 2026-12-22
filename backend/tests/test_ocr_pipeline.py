@@ -4,7 +4,7 @@ import pytest
 from subvision.api.schemas import ProcessConfig
 from subvision.core.timeline import Timeline
 from subvision.processing.presets import resolve_config
-from subvision.processing.filters import ImagePipeline
+from subvision.processing.image_pipeline import ImagePipeline
 from subvision.processing.aggregator import SubtitleAggregator, SubtitleEvent
 
 
@@ -254,8 +254,8 @@ def test_text_matches_cue_and_edge_search():
     from subvision.processing.edge_refine import (
         text_matches_cue,
         refine_edge_from_presence,
-        snap_abutting,
     )
+    from subvision.processing.timing import snap_abutting
 
     assert text_matches_cue("Hello world", "Hello world")
     assert text_matches_cue("Hello wrld", "Hello world")

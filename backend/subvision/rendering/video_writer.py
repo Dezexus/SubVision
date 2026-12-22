@@ -84,7 +84,7 @@ def _resolve_deep_encoder(requested: str) -> str:
     return "libx265"
 
 
-class AsyncVideoWriter:
+class VideoWriter:
     """Writes BGR frames to a video file.
 
     Encoding runs in-thread to avoid PyAV cross-thread deadlocks and RAM spikes

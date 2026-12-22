@@ -4,6 +4,9 @@ from typing import Any
 
 from subvision.domain.models import BlurSettings
 
+# x, y, width, height in frame pixels.
+Roi = tuple[int, int, int, int]
+
 
 def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> int:
     """Calculate the approximate width of a text string in pixels."""
@@ -28,7 +31,7 @@ def estimate_text_width(text: str, font_size: int, width_multiplier: float) -> i
     return int(math.ceil(width * font_size * width_multiplier))
 
 
-def _fitted_roi(box: Any, width: int, height: int, settings: BlurSettings) -> tuple[int, int, int, int] | None:
+def _fitted_roi(box: Any, width: int, height: int, settings: BlurSettings) -> Roi | None:
     """Zone around the place where the text was recognised, or None if it is unknown."""
     if not settings.fit_text or not isinstance(box, (list, tuple)) or len(box) != 4:
         return None
@@ -41,7 +44,7 @@ def _fitted_roi(box: Any, width: int, height: int, settings: BlurSettings) -> tu
     return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
 
 
-def calculate_text_roi(text: str, width: int, height: int, settings: BlurSettings, box: Any = None) -> tuple[int, int, int, int]:
+def calculate_text_roi(text: str, width: int, height: int, settings: BlurSettings, box: Any = None) -> Roi:
     """Text base rectangle (green area): around ``box``, where the text was recognised, or estimated from the text."""
     if not text:
         return 0, 0, 0, 0
@@ -108,12 +111,12 @@ def hybrid_reach(font_size_px: int) -> tuple[int, int]:
 
 
 def expand_roi(
-    roi: tuple[int, int, int, int],
+    roi: Roi,
     pad_x: int,
     pad_y: int,
     frame_w: int,
     frame_h: int,
-) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
+) -> tuple[Roi, tuple[int, int]]:
     """ROI grown by the pads within the frame, and the offset of the original ROI inside it."""
     bx, by, bw, bh = roi
     x0 = max(0, bx - pad_x)

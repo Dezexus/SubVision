@@ -8,13 +8,10 @@ from subvision.rendering.geometry import (
     effect_reach,
 )
 from subvision.rendering.effects.blur import apply_blur_to_frame
-from subvision.rendering.effects.inpainting import (
-    _apply_hybrid_inpaint,
-    clean_frame_indexes,
-    cue_text_mask,
-    generate_text_mask,
-    tight_box_from_mask,
-)
+from subvision.rendering.cue_frames import clean_frame_indexes
+from subvision.rendering.effects.composition import remove_text
+from subvision.rendering.effects.factory import build_effect
+from subvision.rendering.effects.text_mask import cue_text_mask, generate_text_mask, tight_box_from_mask
 
 
 SETTINGS = BlurSettings(y=900, font_size=30, sigma=8, feather=40, width_multiplier=1.0, height_multiplier=1.2)
@@ -85,7 +82,7 @@ def test_tight_box_keep_height_only_shrinks_width():
 
 
 def test_band_blur_alpha_fades_at_vertical_edges():
-    from subvision.rendering.effects.inpainting import _band_blur_alpha
+    from subvision.rendering.effects.composition import _band_blur_alpha
 
     h, w, font = 120, 400, 28
     pad_y = max(20, int(font * 1.4))
@@ -145,12 +142,7 @@ def test_hybrid_always_modifies_pixels_inside_roi():
         cv2.LINE_AA,
     )
     original = frame.copy()
-    result = _apply_hybrid_inpaint(
-        frame,
-        text_roi,
-        font_size_px=SETTINGS.font_size,
-        blur_settings=SETTINGS,
-    )
+    result = remove_text(frame, text_roi, SETTINGS)
     inside = result[by : by + bh, bx : bx + bw]
     orig_inside = original[by : by + bh, bx : bx + bw]
     assert not np.array_equal(inside, orig_inside)
@@ -162,13 +154,7 @@ def test_hybrid_empty_mask_still_applies_band_blur():
     frame = np.random.randint(0, 256, (height, width, 3), dtype=np.uint8)
     original = frame.copy()
     empty = np.zeros((roi[3], roi[2]), dtype=np.uint8)
-    result = _apply_hybrid_inpaint(
-        frame,
-        roi,
-        font_size_px=30,
-        mask=empty,
-        blur_settings=SETTINGS,
-    )
+    result = remove_text(frame, roi, SETTINGS, empty)
     bx, by, bw, bh = roi
     assert not np.array_equal(result[by : by + bh, bx : bx + bw], original[by : by + bh, bx : bx + bw])
     # Feather may extend outside the geometric ROI; far field must stay intact.
@@ -193,12 +179,7 @@ def test_hybrid_inpaint_does_not_modify_far_outside_expanded_roi():
     frame = np.random.randint(0, 256, (height, width, 3), dtype=np.uint8)
     original = frame.copy()
 
-    result = _apply_hybrid_inpaint(
-        frame,
-        text_roi,
-        font_size_px=SETTINGS.font_size,
-        blur_settings=SETTINGS,
-    )
+    result = remove_text(frame, text_roi, SETTINGS)
 
     font = SETTINGS.font_size
     pad_y = max(20, int(font * 1.4))
@@ -297,8 +278,8 @@ def test_hybrid_restores_the_grain_of_the_surroundings(deviation):
     clean = np.clip(np.full((300, 700, 3), 110) + noise, 0, 255).astype(np.uint8)
     roi = (100, 120, 500, 50)
     empty = np.zeros((50, 500), dtype=np.uint8)
-    result = _apply_hybrid_inpaint(clean.copy(), roi, 30, mask=empty, blur_settings=SETTINGS)
-    again = _apply_hybrid_inpaint(clean.copy(), roi, 30, mask=empty, blur_settings=SETTINGS)
+    result = remove_text(clean.copy(), roi, SETTINGS, empty)
+    again = remove_text(clean.copy(), roi, SETTINGS, empty)
     assert result[135:155, 150:550].std() == pytest.approx(deviation, abs=0.8)
     assert np.array_equal(result, again)
 
@@ -311,7 +292,7 @@ def test_hybrid_leaves_no_trace_of_the_text(font_size):
     scale, baseline = font_size / 30, 150 + int(font_size * 1.2)
     cv2.putText(frame, "Subtitle", (120, baseline), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 6, cv2.LINE_AA)
     cv2.putText(frame, "Subtitle", (120, baseline), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 2, cv2.LINE_AA)
-    result = _apply_hybrid_inpaint(frame, roi, font_size, blur_settings=SETTINGS)
+    result = remove_text(frame, roi, _settings(font_size=font_size))
     assert np.abs(result.astype(int) - 110).max() <= 2
 
 
@@ -357,7 +338,7 @@ def test_preview_builds_the_mask_of_the_render(monkeypatch):
         monkeypatch.setattr(module, "get_timeline", lambda _path: Timeline(20.0))
     monkeypatch.setattr(blur_preview, "get_video_metadata", lambda _path: {"fps": 20.0, "total_frames": 100})
     monkeypatch.setattr(blur_preview.os.path, "getmtime", lambda _path: 1.0)
-    blur_preview._cue_work_area.cache_clear()
+    blur_preview._cue_region.cache_clear()
 
     settings = _settings(mode="hybrid", y=130, x_offset=-140)
     effect = inpainting.InpaintEffect(settings)
@@ -378,7 +359,7 @@ def _prepared(monkeypatch, frame_at, cue=(1.0, 3.0), **settings):
 
     monkeypatch.setattr(inpainting, "extract_frame_cv2", lambda _path, index, dar=None: (frame_at(round(index)), 520))
     monkeypatch.setattr(inpainting, "get_timeline", lambda _path: Timeline(20.0))
-    effect = inpainting.InpaintEffect(_settings(**{"y": 130, "x_offset": -140, **settings}))
+    effect = build_effect(_settings(**{"y": 130, "x_offset": -140, **settings}))
     effect.prepare([{"text": "Hello", "start": cue[0], "end": cue[1]}], 520, 220, 20.0, 100, "v.mp4")
     return effect
 
@@ -387,7 +368,7 @@ def _without_references(effect):
     from subvision.rendering.effects.inpainting import InpaintEffect
 
     plain = InpaintEffect(effect.blur_settings)
-    plain.frame_inpaint_map = {index: [(roi, mask, ()) for roi, mask, _ in regions] for index, regions in effect.frame_inpaint_map.items()}
+    plain.frame_inpaint_map = {index: [region._replace(references=()) for region in regions] for index, regions in effect.frame_inpaint_map.items()}
     return plain
 
 
@@ -484,3 +465,11 @@ def test_both_effects_use_the_place_of_the_cue(monkeypatch):
     blur = BlurEffect(_settings(fit_padding=5))
     blur.prepare([cue], 520, 220, 20.0, 100, "")
     assert blur.frame_blur_map[40] == [(65, 80, 110, 50)]
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "blur"])
+def test_cue_at_the_end_covers_frames_the_container_did_not_count(monkeypatch, mode):
+    effect = _prepared(monkeypatch, lambda _i: _with_text(_scene()), cue=(4.0, 9.0), mode=mode)
+    frame = _with_text(_scene())
+    assert not np.array_equal(effect.apply(frame.copy(), 102), frame)
+    assert np.array_equal(effect.apply(frame.copy(), 70), frame)

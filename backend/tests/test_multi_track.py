@@ -4,7 +4,7 @@ import numpy as np
 
 from subvision.core.timeline import Timeline
 from subvision.domain.models import BlurSettings
-from subvision.processing.edge_refine import snap_abutting_by_track
+from subvision.processing.timing import snap_abutting_by_track
 from subvision.processing.pipeline import merge_tracks, resolve_rois
 from subvision.domain.models import PreviewCue, RenderConfig
 from subvision.rendering.effects.factory import build_track_effects
@@ -211,7 +211,7 @@ def test_refinement_reuses_recognised_frames(monkeypatch):
 
 
 def test_smart_skip_counts_all_skips():
-    from subvision.processing.filters import ImagePipeline
+    from subvision.processing.image_pipeline import ImagePipeline
 
     pipeline = ImagePipeline([0, 0, 10, 10], {"smart_skip": True})
     still = np.zeros((10, 10, 3), dtype=np.uint8)

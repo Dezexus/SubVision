@@ -8,7 +8,7 @@ from subvision.core.utils import format_eta
 from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper, get_paddle_engine, text_lines
 from subvision.processing.aggregator import Box, SubtitleAggregator, SubtitleItem, union_box
 from subvision.processing.edge_refine import refine_subtitle_boundaries
-from subvision.processing.filters import ImagePipeline
+from subvision.processing.image_pipeline import ImagePipeline
 from subvision.processing.video_reader import VideoProvider
 from subvision.processing.interfaces import CancellationToken, OCREngine, OCRReporter
 from subvision.processing.presets import resolve_config

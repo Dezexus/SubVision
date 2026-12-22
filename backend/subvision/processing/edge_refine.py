@@ -7,15 +7,14 @@ from typing import Any
 from collections.abc import Callable
 
 from subvision.core.cancellation import raise_if_cancelled
-from subvision.processing.filters import ImagePipeline
+from subvision.processing.image_pipeline import ImagePipeline
 from subvision.processing.interfaces import CancellationToken, OCREngine
 from subvision.processing.ocr_engine import OCR_BATCH, PaddleWrapper
+from subvision.processing.timing import ABUT_GAP_MAX, SubtitleItem, snap_abutting_by_track
 from subvision.processing.text_utils import is_similar, normalize_text
 from subvision.processing.video_reader import VideoProvider
 
 logger = logging.getLogger(__name__)
-
-SubtitleItem = dict[str, Any]
 
 
 def text_matches_cue(ocr_text: str, cue_text: str, threshold: float = 0.55) -> bool:
@@ -71,35 +70,6 @@ def refine_edge_from_presence(
     return last if found else coarse_frame
 
 
-def snap_abutting(items: list[SubtitleItem], abut_gap_max: float = 0.08) -> None:
-    """Resolve overlaps and tiny gaps between neighbouring cues (in-place)."""
-    if len(items) < 2:
-        return
-    for i in range(1, len(items)):
-        prev, curr = items[i - 1], items[i]
-        gap = float(curr["start"]) - float(prev["end"])
-        if gap < 0:
-            boundary = (float(prev["end"]) + float(curr["start"])) / 2.0
-            prev["end"] = boundary
-            curr["start"] = boundary
-        elif gap <= abut_gap_max:
-            prev["end"] = curr["start"]
-        if float(prev["end"]) <= float(prev["start"]):
-            prev["end"] = float(prev["start"]) + 1.0 / 30.0
-        if float(curr["end"]) <= float(curr["start"]):
-            curr["end"] = float(curr["start"]) + 1.0 / 30.0
-
-
-def snap_abutting_by_track(items: list[SubtitleItem], abut_gap_max: float = 0.08) -> None:
-    """snap_abutting within each track; cues of different tracks may overlap freely."""
-    by_track: dict[int, list[SubtitleItem]] = {}
-    for item in items:
-        by_track.setdefault(int(item.get("track", 0)), []).append(item)
-    for group in by_track.values():
-        group.sort(key=lambda it: float(it["start"]))
-        snap_abutting(group, abut_gap_max=abut_gap_max)
-
-
 def _track_of(item: SubtitleItem) -> int:
     return int(item.get("track", 0))
 
@@ -113,7 +83,7 @@ def refine_subtitle_boundaries(
     fps: float,
     total_frames: int,
     window_frames: int,
-    abut_gap_max: float = 0.08,
+    abut_gap_max: float = ABUT_GAP_MAX,
     cancellation: CancellationToken | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     known_texts: dict[tuple[int, int], str] | None = None,

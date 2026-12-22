@@ -7,7 +7,7 @@ import pytest
 
 from subvision.core.exceptions import TaskCancelledError
 from subvision.rendering.transcoder import FFmpegTranscoder
-from subvision.rendering.video_writer import AsyncVideoWriter
+from subvision.rendering.video_writer import VideoWriter
 
 
 def test_video_writer_close_propagates_flush_error():
@@ -21,7 +21,7 @@ def test_video_writer_close_propagates_flush_error():
         def close(self):
             self.closed = True
 
-    writer = object.__new__(AsyncVideoWriter)
+    writer = object.__new__(VideoWriter)
     writer._closed = False
     writer._proc = None
     writer.stream = FailingStream()
@@ -59,7 +59,7 @@ def test_ffmpeg_writer_close_reports_encoder_failure():
 
     import tempfile
 
-    writer = object.__new__(AsyncVideoWriter)
+    writer = object.__new__(VideoWriter)
     writer._closed = False
     writer._proc = Proc()
     writer._stderr = tempfile.TemporaryFile()  # noqa: SIM115 - the writer closes it

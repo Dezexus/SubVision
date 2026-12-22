@@ -1,11 +1,10 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from statistics import median
-from typing import Any
 
+from subvision.processing.timing import ABUT_GAP_MAX, SubtitleItem, snap_abutting
 from subvision.processing.text_utils import is_similar, SUBTITLE_SIMILARITY_THRESH, normalize_text
 
-SubtitleItem = dict[str, Any]
 # x, y, width, height in frame pixels.
 Box = tuple[int, int, int, int]
 
@@ -90,7 +89,7 @@ class SubtitleAggregator:
         fps: float = 25.0,
         min_event_frames_mult: float = 2.0,
         step: int = 1,
-        abut_gap_max: float = 0.08,
+        abut_gap_max: float = ABUT_GAP_MAX,
     ) -> None:
         self.srt_data: list[SubtitleItem] = []
         self.active_event: SubtitleEvent | None = None
@@ -198,20 +197,4 @@ class SubtitleAggregator:
         for item in self.srt_data:
             item["start"] = max(0.0, float(item["start"]) - self.lead_in)
 
-        for i in range(1, len(self.srt_data)):
-            prev = self.srt_data[i - 1]
-            curr = self.srt_data[i]
-            gap = float(curr["start"]) - float(prev["end"])
-
-            if gap < 0:
-                # Pads overlapped — split at midpoint of the overlap.
-                boundary = (float(prev["end"]) + float(curr["start"])) / 2.0
-                prev["end"] = boundary
-                curr["start"] = boundary
-            elif gap <= self.abut_gap_max:
-                # Continuous dialogue: ideal-style abutting cues.
-                prev["end"] = curr["start"]
-
-        for item in self.srt_data:
-            if float(item["end"]) <= float(item["start"]):
-                item["end"] = float(item["start"]) + self.sample_duration
+        snap_abutting(self.srt_data, self.abut_gap_max, min_duration=self.sample_duration)

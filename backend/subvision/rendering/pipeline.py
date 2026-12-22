@@ -11,7 +11,7 @@ from subvision.domain.models import RenderConfig
 from subvision.rendering.deep_color import DeepFrame, apply_effect, iter_deep_frames, read_color_info
 from subvision.rendering.effects.factory import build_track_effects
 from subvision.rendering.effects.interface import Effect
-from subvision.rendering.video_writer import AsyncVideoWriter
+from subvision.rendering.video_writer import VideoWriter
 from subvision.rendering.transcoder import FFmpegTranscoder
 from subvision.core.cancellation import raise_if_cancelled
 from subvision.core.gpu_utils import release_paddle_gpu_memory
@@ -31,7 +31,7 @@ def _process_frames_sync(
     total_frames: int,
     fps: float,
     effects: list[Effect],
-    writer: AsyncVideoWriter,
+    writer: VideoWriter,
     timeline: Timeline,
     reporter: Reporter,
     cancellation: CancellationToken,
@@ -133,7 +133,7 @@ async def render_blur_pipeline(
                 video_path=video_path,
             )
 
-        writer = AsyncVideoWriter(
+        writer = VideoWriter(
             temp_render_path,
             fps,
             (width, height),
