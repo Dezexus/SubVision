@@ -16,14 +16,3 @@ export const getClientId = (): string => {
     return 'client_' + Math.random().toString(36).substring(2, 15);
   }
 };
-
-/**
- * Clears the stored client identifier from localStorage.
- */
-export const resetClientId = (): void => {
-  try {
-    localStorage.removeItem('subvision_client_id');
-  } catch {
-    // Storage can be unavailable in private or restricted browsing contexts.
-  }
-};

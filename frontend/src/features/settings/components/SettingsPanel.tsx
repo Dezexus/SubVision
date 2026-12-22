@@ -68,7 +68,7 @@ export const SettingsPanel = () => {
     setConfirmRestart(false);
     if (missing >= 0) return;
     // A failure is shown by the mutation itself.
-    startOcr({ ...config, filename: metadata.filename, client_id: clientId, roi: rois[0], rois }).catch(() => {});
+    startOcr({ ...config, filename: metadata.filename, client_id: clientId, rois }).catch(() => {});
   };
 
   const find = () => {

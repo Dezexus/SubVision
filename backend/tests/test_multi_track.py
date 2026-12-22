@@ -84,7 +84,6 @@ def test_ocr_pipeline_writes_each_region_to_its_track(monkeypatch):
     items = run_ocr_pipeline(
         "unused.mp4",
         {
-            "preset": "⚖️ Balance",
             "smart_skip": False,
             "step": 1,
             # The third region is unset and must not OCR the whole frame.

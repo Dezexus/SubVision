@@ -14,11 +14,10 @@ const placeholderBlurSettings: BlurSettings = {
   feather: 40,
   width_multiplier: 1.0,
   height_multiplier: 1.5,
-  encoder: 'auto',
   quality: 'normal',
 };
 
-export interface BlurState {
+interface BlurState {
   isBlurMode: boolean;
   /** Settings per subtitle track; a missing entry falls back to the defaults. */
   trackSettings: BlurSettings[];
@@ -30,9 +29,9 @@ export interface BlurState {
   positioned: boolean[];
 }
 
-export type SharedBlurSettings = Partial<Pick<BlurSettings, 'mode' | 'sigma' | 'feather' | 'quality'>>;
+type SharedBlurSettings = Partial<Pick<BlurSettings, 'mode' | 'sigma' | 'feather' | 'quality'>>;
 
-export interface BlurActions {
+interface BlurActions {
   setBlurMode: (isActive: boolean) => void;
   setTrackSettings: (track: number, settings: Partial<BlurSettings>) => void;
   /** Store server defaults and reset every track to them. */

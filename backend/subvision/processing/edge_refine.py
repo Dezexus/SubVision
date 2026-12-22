@@ -12,7 +12,6 @@ from subvision.processing.video_reader import VideoProvider
 logger = logging.getLogger(__name__)
 
 SubtitleItem = dict[str, Any]
-PresenceFn = Callable[[str, str], bool]
 
 
 def text_matches_cue(ocr_text: str, cue_text: str, threshold: float = 0.55) -> bool:
@@ -38,26 +37,6 @@ def _time_to_frame(t: float, fps: float) -> int:
 
 def _frame_to_time(frame_idx: int, fps: float) -> float:
     return float(frame_idx) / fps if fps > 0 else 0.0
-
-
-def collect_refine_frames(
-    items: list[SubtitleItem],
-    fps: float,
-    total_frames: int,
-    window_frames: int,
-) -> set[int]:
-    """Frame indices needed to refine all cue start/end edges."""
-    needed: set[int] = set()
-    total = max(1, int(total_frames))
-    win = max(1, int(window_frames))
-    for item in items:
-        s = _time_to_frame(item["start"], fps)
-        e = _time_to_frame(item["end"], fps)
-        for f in range(max(0, s - win), min(total, s + win + 1)):
-            needed.add(f)
-        for f in range(max(0, e - win), min(total, e + win + 1)):
-            needed.add(f)
-    return needed
 
 
 def refine_edge_from_presence(
@@ -149,10 +128,6 @@ def refine_subtitle_boundaries(
     if not items or fps <= 0:
         return items
 
-    needed = collect_refine_frames(items, fps, total_frames, window_frames)
-    if not needed:
-        return items
-
     # Each frame belongs only to a few nearby edges. Indexing those edges
     # avoids comparing every OCR result with every cue in the whole video.
     cues_by_frame: dict[int, list[int]] = {}
@@ -164,6 +139,8 @@ def refine_subtitle_boundaries(
             hi = min(max(0, total_frames - 1), boundary + window_frames)
             for frame_idx in range(lo, hi + 1):
                 cues_by_frame.setdefault(frame_idx, []).append(i)
+    if not cues_by_frame:
+        return items
 
     presence_by_cue: list[dict[int, bool]] = [{} for _ in items]
     known = known_texts or {}
@@ -175,8 +152,8 @@ def refine_subtitle_boundaries(
 
     # OCR only the tracks that have an edge near a frame, and only where the text is not known yet.
     to_read: dict[int, list[int]] = {}
-    for frame_idx in needed:
-        for track in sorted({_track_of(items[i]) for i in cues_by_frame.get(frame_idx, [])}):
+    for frame_idx, cues in cues_by_frame.items():
+        for track in sorted({_track_of(items[i]) for i in cues}):
             if (track, frame_idx) in known:
                 note_text(frame_idx, track, known[(track, frame_idx)])
             else:
@@ -238,5 +215,5 @@ def refine_subtitle_boundaries(
         item["end"] = _frame_to_time(e1 + 1, fps)
 
     snap_abutting_by_track(items, abut_gap_max=abut_gap_max)
-    logger.info("Edge refine done: read %d of %d frames for %d cues.", scanned, len(needed), len(items))
+    logger.info("Edge refine done: read %d of %d frames for %d cues.", scanned, len(cues_by_frame), len(items))
     return items

@@ -8,7 +8,6 @@ class ImagePipeline:
 
     def __init__(self, roi: list[int], config: dict[str, Any]) -> None:
         self.roi = roi
-        self.config = config
         self.last_raw_roi: np.ndarray | None = None
         self.skipped_count = 0
         self._skips_in_a_row = 0

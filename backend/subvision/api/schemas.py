@@ -26,16 +26,9 @@ class LibraryOpenRequest(BaseModel):
     path: str
 
 
-class PreviewConfig(BaseModel):
-    filename: str
-    frame_index: int
-    roi: List[int]
-
-
 class ProcessConfig(BaseModel):
     filename: str
     client_id: str
-    preset: str = Field(default="⚖️ Balance")
     languages: str = Field(default="en")
     roi: List[int] = Field(default=[0, 0, 0, 0])
     # One ROI per subtitle track; overrides `roi` when given.

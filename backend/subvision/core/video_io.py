@@ -114,33 +114,3 @@ def iter_frames(video_path: str, step: int = 1, fps: float = 25.0) -> Iterator[T
                 timestamp = frame_idx / fps
                 yield frame_idx, timestamp, img
             frame_idx += 1
-
-
-def generate_video_preview(video_path: str, frame_index: int, roi_override: list[int] | None) -> np.ndarray | None:
-    """The region of a frame as OCR gets it."""
-    if not video_path:
-        return None
-    dar = get_video_dar(video_path)
-    result = extract_frame_cv2(video_path, frame_index, dar=dar)
-    if result is None:
-        return None
-    frame_bgr, corrected_width = result
-    original_height = frame_bgr.shape[0]
-    if roi_override and len(roi_override) == 4 and roi_override[2] > 0 and roi_override[3] > 0:
-        x, y, w, h = roi_override
-        scale_x = corrected_width / frame_bgr.shape[1]
-        x_corr = int(round(x * scale_x))
-        w_corr = int(round(w * scale_x))
-        y_corr = y
-        h_corr = h
-        x_corr = max(0, min(x_corr, corrected_width - 1))
-        y_corr = max(0, min(y_corr, original_height - 1))
-        w_corr = min(w_corr, corrected_width - x_corr)
-        h_corr = min(h_corr, original_height - y_corr)
-        if w_corr > 0 and h_corr > 0:
-            frame_roi = frame_bgr[y_corr : y_corr + h_corr, x_corr : x_corr + w_corr]
-        else:
-            frame_roi = frame_bgr
-    else:
-        frame_roi = frame_bgr
-    return frame_roi if frame_roi.size else None

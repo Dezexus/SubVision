@@ -13,7 +13,7 @@ def test_blur_settings_defaults():
 
 def test_process_config_requires_filename():
     config = ProcessConfig(filename="abc.mp4", client_id="c1")
-    assert config.preset == "⚖️ Balance"
+    assert config.step is None
 
 
 def test_render_config_validates_blur_settings():

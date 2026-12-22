@@ -95,7 +95,3 @@ class BlurEffect:
         for text_roi in self.frame_blur_map[frame_index]:
             frame = apply_blur_to_frame(frame, text_roi, self.blur_settings)
         return frame
-
-    def get_debug_info(self) -> Dict[str, Any]:
-        """Return debug metadata."""
-        return {"blur_regions": len(self.frame_blur_map)}

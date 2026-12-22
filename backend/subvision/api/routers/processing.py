@@ -16,7 +16,7 @@ from subvision.core.jobs import ACTIVE_JOB_TTL_SEC, cancel_job, clear_active_job
 from subvision.core.queue import enqueue_job
 from subvision.rendering.blur_preview import PreviewCue, generate_blur_preview
 from subvision.processing.subtitle_parser import parse_srt
-from subvision.processing.presets import get_all_presets, get_supported_languages, get_preset_config
+from subvision.processing.presets import DEFAULT_CONFIG, SUPPORTED_LANGUAGES
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -61,16 +61,10 @@ class StopRequest(BaseModel):
     job_id: str
 
 
-@router.get("/presets")
-async def get_presets():
-    """Get all presets."""
-    return get_all_presets()
-
-
 @router.get("/languages")
 async def get_languages():
     """Get all languages."""
-    return get_supported_languages()
+    return SUPPORTED_LANGUAGES
 
 
 @router.get("/blur-defaults")
@@ -82,12 +76,7 @@ async def get_blur_defaults():
 @router.get("/process-defaults")
 async def get_process_defaults():
     """Get default process configuration."""
-    config = get_preset_config("⚖️ Balance")
-    return {
-        **config,
-        "preset": "⚖️ Balance",
-        "languages": "en",
-    }
+    return {**DEFAULT_CONFIG, "languages": "en"}
 
 
 @router.post("/start")

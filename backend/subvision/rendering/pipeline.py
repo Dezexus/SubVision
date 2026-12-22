@@ -77,7 +77,6 @@ def _process_frames_sync(
 
     done_total = max(frame_idx, 1)
     reporter.progress(done_total, done_total, "00:00")
-    reporter.done(done_total)
     return frame_idx
 
 

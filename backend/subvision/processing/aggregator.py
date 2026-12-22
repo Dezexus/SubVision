@@ -102,13 +102,10 @@ class SubtitleAggregator:
         fps = fps if fps > 0 else 25.0
         step = max(1, int(step))
         self.frame_duration = 1.0 / fps
-        # OCR samples every ``step`` frames — cover the full sample window on end.
         # lead_in fixes late first-hit; abut snaps ~1-sample residual (~0.067s @ step5/30fps)
         # without swallowing real pauses (>= ~0.1s).
         self.sample_duration = step * self.frame_duration
-        self.end_fill = self.sample_duration
         self.lead_in = 0.6 * self.sample_duration
-        self.lead_out = 0.0
         self.abut_gap_max = float(abut_gap_max)
 
     def add_result(self, text: str, conf: float, timestamp: float, box: Box | None = None) -> None:
@@ -121,7 +118,7 @@ class SubtitleAggregator:
             is_valid = conf >= required_conf
 
         # Cover the full sample window so consecutive cues meet after lead-in.
-        frame_end_time = timestamp + self.end_fill
+        frame_end_time = timestamp + self.sample_duration
 
         if is_valid:
             if self.active_event:
@@ -204,7 +201,6 @@ class SubtitleAggregator:
 
         for item in self.srt_data:
             item["start"] = max(0.0, float(item["start"]) - self.lead_in)
-            item["end"] = float(item["end"]) + self.lead_out
 
         for i in range(1, len(self.srt_data)):
             prev = self.srt_data[i - 1]

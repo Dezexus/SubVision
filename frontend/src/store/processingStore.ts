@@ -40,7 +40,7 @@ function unionBox(a: Roi | undefined, b: Roi | undefined): Roi | undefined {
   return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
 }
 
-export type SubtitlePatch = Partial<Omit<SubtitleItem, 'id'>>;
+type SubtitlePatch = Partial<Omit<SubtitleItem, 'id'>>;
 
 interface ProcessingState {
   subtitles: SubtitleItem[];

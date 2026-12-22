@@ -46,7 +46,7 @@ def get_sync_redis() -> redis.Redis:
 
 
 class RedisEventBus:
-    """Implementation of the EventBus using Redis Pub/Sub and State Storage."""
+    """Sends job events to the client through Redis pub/sub and stores them for reconnects."""
 
     def __init__(self, redis_conn: aioredis.Redis, client_id: str, job_id: str, loop: asyncio.AbstractEventLoop):
         self._redis = redis_conn
@@ -93,9 +93,6 @@ class RedisCancellationToken:
         self._last_check = 0.0
         self._cached_result = False
 
-    async def is_cancelled(self) -> bool:
-        return self.is_cancelled_sync()
-
     def is_cancelled_sync(self) -> bool:
         now = time.time()
         if now - self._last_check > 1.0:
@@ -109,21 +106,17 @@ class RedisCancellationToken:
 
 
 class TaskReporter:
-    """Unified reporter adapter utilizing the EventBus."""
+    """Turns pipeline callbacks into job events. Every call is also a cancellation point."""
 
     def __init__(self, bus: RedisEventBus, cancel_token: RedisCancellationToken = None) -> None:
         self._bus = bus
         self._cancel_token = cancel_token
         self._throttle_interval = 0.5
         self._throttle_ts = 0.0
-        self._total = 0
 
     def _check_cancel(self) -> None:
         if self._cancel_token and self._cancel_token.is_cancelled_sync():
             raise TaskCancelledError("Job cancelled by user.")
-
-    def set_total(self, total: int) -> None:
-        self._total = total
 
     def log(self, message: str) -> None:
         self._check_cancel()
@@ -131,8 +124,6 @@ class TaskReporter:
 
     def progress(self, current: int, total: int, eta: str) -> None:
         self._check_cancel()
-        if total > 0:
-            self._total = total
         now = time.time()
         if now - self._throttle_ts >= self._throttle_interval or current == total:
             self._throttle_ts = now
@@ -146,13 +137,6 @@ class TaskReporter:
         """Push the final refined subtitle list after OCR aggregation."""
         self._check_cancel()
         self._bus.publish_sync({"type": "subtitles_replace", "items": items})
-
-    def done(self, total: int = None) -> None:
-        self._check_cancel()
-        t = total if total is not None else self._total
-        if t > 0:
-            self._total = t
-        self._bus.publish_sync({"type": "progress", "current": self._total or t, "total": self._total or t, "eta": "00:00"})
 
 
 async def _run_job(

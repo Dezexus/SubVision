@@ -4,7 +4,7 @@ import type { BlurSettings } from '../types';
 
 const defaults: BlurSettings = {
   mode: 'hybrid', y: 900, x_offset: 0, align: 'center', font_size: 30, sigma: 5, feather: 40,
-  width_multiplier: 1, height_multiplier: 1.5, encoder: 'auto',
+  width_multiplier: 1, height_multiplier: 1.5,
 };
 
 const store = () => useBlurStore.getState();

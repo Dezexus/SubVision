@@ -70,17 +70,6 @@ def _odd_kernel_size(size: int, max_dim: int) -> int:
     return k | 1
 
 
-def _text_band_mask(h: int, w: int, font_size_px: int, hint_mask: Optional[np.ndarray] = None) -> np.ndarray:
-    """Hard horizontal band (~1.3×font) — kept for callers that need a binary mask."""
-    band = np.zeros((h, w), dtype=np.uint8)
-    half = max(4, int(font_size_px * 1.3 / 2))
-    cy = _band_center_y(h, font_size_px, hint_mask)
-    y0 = max(0, cy - half)
-    y1 = min(h, cy + half + 1)
-    band[y0:y1, :] = 255
-    return band
-
-
 def _background_mask(frame: np.ndarray, clean: np.ndarray, roi: Tuple[int, int, int, int], font_size_px: int) -> Optional[np.ndarray]:
     """Pixels of the ROI that look the same without the cue, or None if the scene has changed."""
     if clean.shape != frame.shape:
@@ -359,29 +348,6 @@ def _hybrid_band_alpha(work_mask: np.ndarray, font_size_px: int, pad_x: int, pad
     return band_alpha
 
 
-def hybrid_blend_alpha(
-    frame_shape: Tuple[int, ...],
-    roi: Tuple[int, int, int, int],
-    font_size_px: int,
-    mask: np.ndarray,
-) -> Optional[Tuple[Tuple[int, int, int, int], np.ndarray]]:
-    """The region hybrid changes and how strongly it changes each pixel there, 0 to 1.
-
-    Other removal modes use this to replace exactly what hybrid replaces.
-    """
-    area = _hybrid_work_area(frame_shape, roi, font_size_px, mask)
-    if area is None:
-        return None
-    work_roi, work_mask, pad_x, pad_y = area
-    alpha = np.zeros(work_mask.shape, dtype=np.float32)
-    if _mask_coverage(work_mask) > 0.0:
-        alpha = _hybrid_glyph_alpha(work_mask, font_size_px, pad_x, pad_y)
-    band = _hybrid_band_alpha(work_mask, font_size_px, pad_x, pad_y)
-    if float(band.max()) > 0.02:
-        alpha = 1.0 - (1.0 - alpha) * (1.0 - band)
-    return work_roi, alpha
-
-
 def _telea_fill(crop: np.ndarray, mask: np.ndarray, radius: int) -> np.ndarray:
     """Background under the mask, reconstructed by TELEA on a reduced copy."""
     h, w = mask.shape[:2]
@@ -549,7 +515,6 @@ def _apply_hybrid_inpaint(
     font_size_px: int,
     mask: Optional[np.ndarray] = None,
     *,
-    apply_residual_blur: bool = True,
     blur_settings: Optional[Dict[str, Any]] = None,
     grain_seed: int = 0,
     references: Sequence[Reference] = (),
@@ -588,13 +553,13 @@ def _apply_hybrid_inpaint(
                 break
 
     if restored is None:
-        frame[wy : wy + wh, wx : wx + ww] = _hybrid_fill(frame, area, font_size_px, apply_residual_blur, blur_settings, grain_seed)
+        frame[wy : wy + wh, wx : wx + ww] = _hybrid_fill(frame, area, font_size_px, blur_settings, grain_seed)
         return frame
 
     alpha = glyph_alpha[..., None]
     result = restored * alpha + crop * (1.0 - alpha)
     if trust is not None:
-        fallback = _hybrid_fill(frame, area, font_size_px, apply_residual_blur, blur_settings, grain_seed)
+        fallback = _hybrid_fill(frame, area, font_size_px, blur_settings, grain_seed)
         result = result * trust[..., None] + fallback * (1.0 - trust[..., None])
     frame[wy : wy + wh, wx : wx + ww] = np.clip(np.rint(result), 0, 255).astype(np.uint8)
     return frame
@@ -604,7 +569,6 @@ def _hybrid_fill(
     frame: np.ndarray,
     area: Tuple[Tuple[int, int, int, int], np.ndarray, int, int],
     font_size_px: int,
-    apply_residual_blur: bool,
     blur_settings: Optional[Dict[str, Any]],
     grain_seed: int,
 ) -> np.ndarray:
@@ -626,13 +590,12 @@ def _hybrid_fill(
         ).astype(np.uint8)
 
     # Layer B: soft band / glyph residual blur — Gaussian on expanded crop (reflect borders).
-    if apply_residual_blur:
-        settings = blur_settings or {}
-        band_alpha = _hybrid_band_alpha(work_mask, font_size_px, pad_x, pad_y)
-        if float(band_alpha.max()) > 0.02:
-            sigma = max(10, int(settings.get("sigma", 15)), int(font_size_px * 0.55))
-            crop = _gaussian_blur_blend(crop, band_alpha, sigma)
-            kept *= 1.0 - band_alpha
+    settings = blur_settings or {}
+    band_alpha = _hybrid_band_alpha(work_mask, font_size_px, pad_x, pad_y)
+    if float(band_alpha.max()) > 0.02:
+        sigma = max(10, int(settings.get("sigma", 15)), int(font_size_px * 0.55))
+        crop = _gaussian_blur_blend(crop, band_alpha, sigma)
+        kept *= 1.0 - band_alpha
 
     return _add_grain(crop, 1.0 - kept, _grain_level(frame, (wx, wy, ww, wh)), grain_seed)
 
@@ -740,10 +703,6 @@ class InpaintEffect:
         total_frames: int,
         video_path: str,
     ) -> None:
-        if self.blur_settings.get("mode", "hybrid") != "hybrid":
-            self.frame_inpaint_map.clear()
-            return
-
         self.frame_inpaint_map.clear()
         timeline = get_timeline(video_path)
 
@@ -795,12 +754,8 @@ class InpaintEffect:
                 roi,
                 self.font_size_px,
                 mask=mask,
-                apply_residual_blur=True,
                 blur_settings=self.blur_settings,
                 grain_seed=frame_index,
                 references=references,
             )
         return frame
-
-    def get_debug_info(self) -> Dict[str, Any]:
-        return {"inpaint_regions": len(self.frame_inpaint_map)}

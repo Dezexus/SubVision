@@ -109,9 +109,8 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
     logger.info("Starting OCR pipeline")
 
     config = resolve_config(params)
-    conf_threshold_pct = float(config.get("min_conf", 80.0))
-    min_conf = conf_threshold_pct / 100.0
-    step = int(config.get("step", 5))
+    min_conf = float(config["min_conf"]) / 100.0
+    step = int(config["step"])
     rois = resolve_rois(params)
 
     try:
@@ -129,7 +128,6 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
         step,
         len(rois),
     )
-    reporter.set_total(video.total_frames)
 
     ocr_engine = get_paddle_engine(lang=str(params.get("languages", "en")), use_gpu=True)
 
@@ -140,9 +138,9 @@ def run_ocr_pipeline(video_path: str, params: dict[str, Any], reporter: OCRRepor
     def _make_track(index: int, roi: list[int]) -> _Track:
         aggregator = SubtitleAggregator(
             min_conf=min_conf,
-            gap_tolerance=int(config.get("gap_tolerance", 5)),
+            gap_tolerance=int(config["gap_tolerance"]),
             fps=video.fps,
-            min_event_frames_mult=float(config.get("min_event_frames_mult", 2.0)),
+            min_event_frames_mult=float(config["min_event_frames_mult"]),
             step=step,
         )
         aggregator.on_new_subtitle = lambda item: reporter.subtitle({**video.timeline.to_real(item), "id": next(live_ids), "track": index})

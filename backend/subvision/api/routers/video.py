@@ -4,14 +4,13 @@ import logging
 import cv2
 import asyncio
 from typing import Dict, Any
-from fastapi import APIRouter, HTTPException, status, Form, UploadFile, File, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, status, Form, UploadFile, File, Request
 from fastapi.responses import StreamingResponse, FileResponse
 from io import BytesIO
-from pydantic import BaseModel, ValidationError
-from subvision.core.video_io import extract_frame_cv2, generate_video_preview, get_video_dar, get_video_metadata
-from subvision.api.schemas import LibraryListing, LibraryOpenRequest, PreviewConfig, VideoMetadata
+from pydantic import BaseModel
+from subvision.core.video_io import extract_frame_cv2, get_video_dar, get_video_metadata
+from subvision.api.schemas import LibraryListing, LibraryOpenRequest, VideoMetadata
 from subvision.api.dependencies import get_video_path
-from subvision.api.websockets.manager import connection_manager
 from subvision.core.storage import storage_manager
 from subvision.core.config import settings
 from subvision.core.jobs import cancel_job
@@ -174,27 +173,3 @@ async def get_frame(filename: str, frame_index: int):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Frame not found")
     _, encoded_img = cv2.imencode(".jpg", found[0])
     return StreamingResponse(BytesIO(encoded_img.tobytes()), media_type="image/jpeg")
-
-
-@router.websocket("/ws/stream/{client_id}")
-async def preview_stream_endpoint(websocket: WebSocket, client_id: str):
-    """Dedicated high-frequency WebSocket for binary streaming (previews)."""
-    await connection_manager.connect_stream(websocket, client_id)
-    try:
-        while True:
-            data = await websocket.receive_text()
-            try:
-                config = PreviewConfig.model_validate_json(data)
-                video_path = get_video_path(config.filename)
-                preview_image = await asyncio.to_thread(generate_video_preview, video_path=video_path, frame_index=config.frame_index, roi_override=config.roi)
-                if preview_image is not None:
-                    _, encoded_img = cv2.imencode(".jpg", preview_image)
-                    await connection_manager.send_bytes(client_id, encoded_img.tobytes())
-            except ValidationError:
-                pass
-            except Exception as e:
-                logger.warning(f"Preview stream error for {client_id}: {e}")
-    except WebSocketDisconnect:
-        pass
-    finally:
-        connection_manager.disconnect_stream(client_id, websocket)

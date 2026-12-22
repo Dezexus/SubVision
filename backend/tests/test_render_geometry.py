@@ -151,7 +151,6 @@ def test_hybrid_always_modifies_pixels_inside_roi():
         frame,
         text_roi,
         font_size_px=SETTINGS["font_size"],
-        apply_residual_blur=True,
         blur_settings=SETTINGS,
     )
     inside = result[by : by + bh, bx : bx + bw]
@@ -170,7 +169,6 @@ def test_hybrid_empty_mask_still_applies_band_blur():
         roi,
         font_size_px=30,
         mask=empty,
-        apply_residual_blur=True,
         blur_settings=SETTINGS,
     )
     bx, by, bw, bh = roi
@@ -201,7 +199,6 @@ def test_hybrid_inpaint_does_not_modify_far_outside_expanded_roi():
         frame,
         text_roi,
         font_size_px=SETTINGS["font_size"],
-        apply_residual_blur=True,
         blur_settings=SETTINGS,
     )
 

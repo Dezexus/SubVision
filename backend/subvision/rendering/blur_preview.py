@@ -63,7 +63,6 @@ def generate_blur_preview(video_path: str, frame_index: int, cues: List[PreviewC
             work_roi,
             font_size_px,
             mask=work_mask,
-            apply_residual_blur=True,
             blur_settings=cue.settings,
             grain_seed=frame_index,
             references=references,
