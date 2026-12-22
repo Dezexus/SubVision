@@ -1,21 +1,20 @@
+import { create } from 'zustand';
 import { useBlurStore } from './blurStore';
-import { useVideoStore } from './videoStore';
 
 /**
  * The three stages of the work: recognize (ROI + OCR), edit (player and
- * cue editors) and remove (blur/inpaint render). Stored as the existing
- * `isBlurMode` / `isPreviewMode` flags so their consumers keep working.
+ * cue editors) and remove (blur/inpaint render).
  */
 export type WorkspaceMode = 'ocr' | 'edit' | 'blur';
 
-export function useWorkspaceMode(): WorkspaceMode {
-  const isBlurMode = useBlurStore((s) => s.isBlurMode);
-  const isPreviewMode = useVideoStore((s) => s.isPreviewMode);
-  if (isBlurMode) return 'blur';
-  return isPreviewMode ? 'edit' : 'ocr';
-}
+const useWorkspaceStore = create<{ mode: WorkspaceMode }>(() => ({ mode: 'ocr' }));
+
+export const useWorkspaceMode = (): WorkspaceMode => useWorkspaceStore((s) => s.mode);
+
+export const getWorkspaceMode = (): WorkspaceMode => useWorkspaceStore.getState().mode;
 
 export function setWorkspaceMode(mode: WorkspaceMode): void {
-  useBlurStore.getState().setBlurMode(mode === 'blur');
-  useVideoStore.getState().setPreviewMode(mode === 'edit');
+  useWorkspaceStore.setState({ mode });
+  // It may be out of date by the time the removal stage is opened again.
+  useBlurStore.getState().setBlurPreviewUrl(null);
 }

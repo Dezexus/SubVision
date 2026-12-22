@@ -67,19 +67,17 @@ export const SettingsPanel = () => {
   const start = () => {
     setConfirmRestart(false);
     if (missing >= 0) return;
-    // A failure is shown by the mutation itself.
-    startOcr({ ...config, filename: metadata.filename, client_id: clientId, rois }).catch(() => {});
+    startOcr({ ...config, filename: metadata.filename, client_id: clientId, rois });
   };
 
   const find = () => {
-    // A failure is shown by the mutation itself.
     findRegion({
       filename: metadata.filename,
       client_id: clientId,
       languages: config.languages,
       track: activeTrack,
       exclude: rois.filter((r, i) => i !== activeTrack && isSet(r)),
-    }).catch(() => {});
+    });
   };
 
   const goToEdit = () => {

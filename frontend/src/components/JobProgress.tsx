@@ -1,7 +1,6 @@
 import { Square } from 'lucide-react';
 import { useProcessingStore } from '../store/processingStore';
-import { useStopOcr } from '../features/settings/mutations/useStopOcr';
-import { useStopBlurRender } from '../features/blur/mutations/useStopBlurRender';
+import { useStopJob } from '../hooks/useStopJob';
 import { Button, Hint } from '../shared/ui';
 import { useTranslation } from '../i18n';
 import { jobKind } from '../hooks/processingEvents';
@@ -14,8 +13,7 @@ export const JobProgress = () => {
   const isFind = useProcessingStore((s) => jobKind(s.activeOcrJobId) === 'find');
   const isRender = useProcessingStore((s) => !!s.activeBlurJobId);
   const found = useProcessingStore((s) => s.subtitles.length);
-  const { execute: stopOcr } = useStopOcr();
-  const { execute: stopRender } = useStopBlurRender();
+  const { execute: stop } = useStopJob();
 
   const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
   const title = isFind ? t('progress.find') : isOcr ? t('progress.ocr') : isRender ? t('progress.render') : t('progress.starting');
@@ -42,7 +40,7 @@ export const JobProgress = () => {
         icon={<Square size={14} fill="currentColor" />}
         // Until the server returns a job ID there is nothing to stop.
         disabled={!isOcr && !isRender}
-        onClick={() => void (isOcr ? stopOcr() : stopRender())}
+        onClick={stop}
       >
         {t('progress.stop')}
       </Button>

@@ -18,7 +18,6 @@ const placeholderBlurSettings: BlurSettings = {
 };
 
 interface BlurState {
-  isBlurMode: boolean;
   /** Settings per subtitle track; a missing entry falls back to the defaults. */
   trackSettings: BlurSettings[];
   defaultBlurSettings: BlurSettings | null;
@@ -32,7 +31,6 @@ interface BlurState {
 type SharedBlurSettings = Partial<Pick<BlurSettings, 'mode' | 'sigma' | 'feather' | 'quality'>>;
 
 interface BlurActions {
-  setBlurMode: (isActive: boolean) => void;
   setTrackSettings: (track: number, settings: Partial<BlurSettings>) => void;
   /** Store server defaults and reset every track to them. */
   setDefaultBlurSettings: (settings: BlurSettings) => void;
@@ -63,14 +61,11 @@ export const allTrackSettings = (state: TrackSettingsSource, count: number): Blu
   Array.from({ length: Math.max(1, count) }, (_, track) => settingsForTrack(state, track));
 
 export const useBlurStore = create<Store>((set) => ({
-  isBlurMode: false,
   trackSettings: [],
   defaultBlurSettings: null,
   blurPreviewUrl: null,
   shared: {},
   positioned: [],
-
-  setBlurMode: (isActive) => set({ isBlurMode: isActive, blurPreviewUrl: null }),
 
   setTrackSettings: (track, updates) =>
     set((state) => {
@@ -112,7 +107,6 @@ export const useBlurStore = create<Store>((set) => ({
 
   reset: () =>
     set({
-      isBlurMode: false,
       trackSettings: [],
       defaultBlurSettings: null,
       shared: {},

@@ -96,7 +96,7 @@ Video frames are decoded in the browser by `features/editor/lib/frameDecoder.ts`
 
 React 19, Zustand, TanStack Query, Tailwind 4. `src/features/<domain>/` holds `components/`, `hooks/`, `queries/`, and `mutations/`, and `src/shared/` holds the API client, utilities, and UI. Stores in `src/store/` are split by domain; `processingStore` owns subtitles, undo/redo, and job state.
 
-- The layout is one side panel per stage (`store/workspace.ts`: `ocr`, `edit`, `blur`) next to the shared frame and timeline. A stage's main action, its progress and its result all live in the panel footer.
+- The layout is one side panel per stage (`store/workspace.ts`: `ocr`, `edit`, `blur`) next to the shared frame and timeline. A stage's main action, its progress and its result all live in the panel footer. Jobs are started through `hooks/useStartJob.ts` and stopped through `hooks/useStopJob.ts`, whatever their kind.
 - The current frame in `videoStore` is the source of truth for playback; `usePlayer` moves it while playing and pauses when anything else changes it.
 - Cues with confidence below `REVIEW_CONF` (`shared/lib/cues.ts`) are offered for review. It must stay above the OCR threshold, which has already dropped everything lower.
 - UI strings go through i18n. `ru.ts` is typed as `TranslationDict` from `en.ts`, so add every key to both locales.

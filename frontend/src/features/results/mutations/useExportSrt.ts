@@ -1,22 +1,10 @@
 import { useCallback } from 'react';
-import { exportStem, exportWithSuffix } from '../../../shared/lib';
+import { downloadText, exportStem, exportWithSuffix } from '../../../shared/lib';
 import { buildTrackSrts } from '../../../shared/lib/srt';
 import { translate } from '../../../i18n';
 import { useProcessingStore } from '../../../store/processingStore';
 import { useVideoStore } from '../../../store/videoStore';
 import { useUIStore } from '../../../store/uiStore';
-
-function downloadText(text: string, filename: string): void {
-  const blob = new Blob(['﻿', text], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 /**
  * Hook to export subtitles as SRT: every track (one file each) or a single track.
